@@ -204,21 +204,28 @@ const lanes = computed(() => {
   let sec = { ok: false, tone: 'idle', msg: 'Waiting for SentinelOne…' }
   const sr = s1.value
   if (sr && !sr.configured) sec.msg = 'SentinelOne is not connected.'
+  // Configured but the first read has not landed yet: not an outage.
+  else if (sr && sr.ready === false && !sr.error) sec.msg = 'Connecting to SentinelOne…'
   else if (sr && !sr.ok) sec.msg = 'Cannot reach SentinelOne.'
   else if (sr) {
     const th = sr.threats || {}, ag = sr.agents || {}
     const open = sr.open || []
-    const crit = open.filter(x => x.needsAction).length
+    const q = sr.queue || {}
+    // The poller's needsAction covers the whole open queue; counting rows only
+    // sees what was loaded. Fall back to the rows for an older server.
+    const crit = typeof q.needsAction === 'number' ? q.needsAction : open.filter(x => x.needsAction).length
     const rank = (x) => x.needsAction ? 0 : x.confidence === 'malicious' ? 1 : x.confidence === 'suspicious' ? 2 : 3
     const rows = open.slice().sort((a, b) => rank(a) - rank(b) || String(a.createdAt).localeCompare(String(b.createdAt)))
     const pctOnline = ag.total ? Math.round((ag.online / ag.total) * 100) : 0
     sec = {
       ok: true,
-      tone: crit > 0 || ag.infected > 0 ? 'crit' : (th.maliciousNotResolved || pctOnline < 90) ? 'warn' : 'ok',
-      hero: fmt(th.notResolved),
-      cap: 'open threats',
+      // Graded on what needs a person, not on SentinelOne's "unresolved",
+      // which keeps every contained threat nobody closed out (the old 84).
+      tone: crit > 0 || ag.infected > 0 || (q.failedMitigation || 0) > 0 ? 'crit' : pctOnline < 90 ? 'warn' : 'ok',
+      hero: fmt(crit),
+      cap: crit === 1 ? 'threat needs action' : 'threats need action',
       pct: pctOnline,
-      sub: `${crit ? crit + ' need action · ' : ''}${pctOnline}% of ${fmt(ag.total)} agents online`,
+      sub: `${fmt(th.notResolved)} unresolved in console, ${fmt(q.awaitingClose || 0)} already contained · ${pctOnline}% of ${fmt(ag.total)} agents online`,
       rows: rows.slice(0, TOP).map(x => ({
         key: x.id, tone: x.needsAction ? 'bad' : x.confidence === 'malicious' ? 'warn' : '',
         title: x.endpoint || 'unknown host', note: x.name || '',

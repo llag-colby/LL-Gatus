@@ -1,8 +1,22 @@
-// Package sentinelone polls the SentinelOne management API on a fixed interval
-// and caches a snapshot of the threat estate for the /s1 dashboard: headline
-// incident counts, the open threat queue, breakdowns by analyst verdict,
-// confidence, classification and mitigation state, a created-per-day trend,
-// and endpoint agent health.
+// Package sentinelone polls the SentinelOne management API and caches a
+// snapshot of the threat estate for the /s1 dashboard: headline incident
+// counts, the open threat queue, breakdowns by analyst verdict, confidence,
+// classification and mitigation state, a created-per-day trend, endpoint
+// agent health and a live feed of console activity.
+//
+// Polling is split into two tiers (see poller.go). A FAST tier, every ~15s,
+// reads the few cheap things that change minute to minute: the threat and
+// agent summaries, the console activity feed, and the first page of the open
+// queue when anything suggests it moved. A SLOW tier, every few minutes, reads
+// what does not: estate-wide facets, licences, the trend and the full queue.
+// Both merge into one snapshot that is pushed to browsers over SSE.
+//
+// "UNRESOLVED" IS NOT "ACTIVE". A SentinelOne threat keeps incidentStatus
+// unresolved until an analyst clicks Resolve, even after the agent has killed
+// and quarantined it. So the console's notResolved figure is mostly contained
+// threats nobody has closed out. The snapshot therefore splits the queue
+// (QueueSplit) into not mitigated / in progress / awaiting close-out, and the
+// number that needs a person is NeedsAction, not notResolved.
 //
 // SentinelOne has no concept of a "ticket". The thing an analyst works through
 // is a THREAT, and it carries the three fields that make it ticket-like: an
@@ -11,10 +25,10 @@
 // state. "Unresolved or in progress" is treated as the open queue, the direct
 // analogue of a service desk's open tickets.
 //
-// Gatus does the polling because it holds the API token. Authentication is
-// verified up front against /system/info: unlike Jira Cloud, SentinelOne
-// returns a clean 401 on a bad token, so a failure is unambiguous and is
-// reported rather than being allowed to masquerade as an empty, healthy estate.
+// Gatus does the polling because it holds the API token. Unlike Jira Cloud,
+// SentinelOne returns a clean 401 on a bad token, and every request maps that
+// to an explicit message, so a failure is unambiguous and is reported rather
+// than being allowed to masquerade as an empty, healthy estate.
 //
 // MEASURED PROPERTIES OF THIS API, all established against the live console
 // rather than assumed, because several of them are surprising:
@@ -44,6 +58,7 @@ package sentinelone
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -53,9 +68,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
-
-	"github.com/TwiN/logr"
 )
 
 // --- Public types ----------------------------------------------------------
@@ -114,6 +128,74 @@ type Threat struct {
 	// NeedsAction is the combination actually worth chasing: unmitigated and
 	// not written off as benign or a false positive.
 	NeedsAction bool `json:"needsAction,omitempty"`
+	// State is the queue bucket this threat falls in, one of the State*
+	// constants. It is what the page's split bar and row chips are built on.
+	State string `json:"state,omitempty"`
+	// FirstSeenAt is when THIS server first saw the threat in the open queue,
+	// and New is true for NewWindow after that. Threats already open when the
+	// server started carry neither: they are not news.
+	FirstSeenAt string `json:"firstSeenAt,omitempty"`
+	New         bool   `json:"new,omitempty"`
+}
+
+// Queue states. Mutually exclusive; every open threat is exactly one.
+const (
+	// StateInProgress: an analyst has set the incident to in progress.
+	StateInProgress = "in_progress"
+	// StateNotMitigated: unresolved, not mitigated and not written off.
+	// Something may still be on the machine.
+	StateNotMitigated = "not_mitigated"
+	// StateMitigated: the agent contained it; only the close-out is missing.
+	StateMitigated = "mitigated"
+	// StateWrittenOff: marked benign or false positive but never resolved.
+	StateWrittenOff = "written_off"
+)
+
+// QueueSplit breaks the open queue down by what it actually needs, so that
+// "84 unresolved" cannot be read as 84 live infections. Computed from the rows
+// in Snapshot.Open, so it always agrees with the list on screen.
+type QueueSplit struct {
+	// Held is the number of open rows the snapshot carries.
+	Held int `json:"held"`
+	// Truncated is true when the console has more open threats than S1_MAX_OPEN
+	// and the split below covers only the rows held.
+	Truncated bool `json:"truncated,omitempty"`
+	// ConsoleUnresolved is the console's own notResolved, for comparison.
+	ConsoleUnresolved int `json:"consoleUnresolved"`
+
+	NotMitigated int `json:"notMitigated"`
+	InProgress   int `json:"inProgress"`
+	// AwaitingClose = Mitigated + WrittenOff: nothing left to do but resolve.
+	AwaitingClose int `json:"awaitingClose"`
+	Mitigated     int `json:"mitigated"`
+	WrittenOff    int `json:"writtenOff"`
+
+	// Cross-cutting flags (not buckets: a threat can carry several).
+	NeedsAction      int `json:"needsAction"`
+	FailedMitigation int `json:"failedMitigation"`
+	RebootRequired   int `json:"rebootRequired"`
+	PendingActions   int `json:"pendingActions"`
+	New              int `json:"new"`
+	// InfectedEndpoints names the machines in the queue whose agent reports
+	// itself infected right now.
+	InfectedEndpoints []string `json:"infectedEndpoints,omitempty"`
+}
+
+// TierStatus reports one poll tier's last run, so the page can say exactly
+// which part of its data is fresh and which part failed.
+type TierStatus struct {
+	IntervalSeconds int    `json:"intervalSeconds"`
+	UpdatedAt       string `json:"updatedAt,omitempty"` // last run finished
+	OK              bool   `json:"ok"`
+	Error           string `json:"error,omitempty"`
+	DurationMs      int64  `json:"durationMs,omitempty"`
+	Requests        int    `json:"requests"` // requests the last run made
+}
+
+// Tiers groups both poll tiers' status.
+type Tiers struct {
+	Fast TierStatus `json:"fast"`
+	Slow TierStatus `json:"slow"`
 }
 
 // ThreatCounts is the headline row, from the console's own summary endpoint so
@@ -159,10 +241,19 @@ type Snapshot struct {
 	BaseURL    string `json:"baseUrl,omitempty"`
 	Console    string `json:"console,omitempty"`
 	Account    string `json:"account,omitempty"`
-	UpdatedAt  string `json:"updatedAt,omitempty"`
-	Error      string `json:"error,omitempty"`
+	// UpdatedAt is when any tier last refreshed this snapshot.
+	UpdatedAt string `json:"updatedAt,omitempty"`
+	// Error is the fast tier's error. When it is set the live numbers could
+	// not be read and everything shown is the last good data. Slow-tier
+	// failures are in Tiers.Slow.Error and do not set OK to false.
+	Error string `json:"error,omitempty"`
+	// Ready is false until the first tier has finished after startup.
+	Ready bool `json:"ready"`
+
+	Tiers Tiers `json:"tiers"`
 
 	Threats ThreatCounts `json:"threats"`
+	Queue   QueueSplit   `json:"queue"`
 	Agents  AgentCounts  `json:"agents"`
 
 	// Facets over the WHOLE estate, each from one countOnly request.
@@ -188,6 +279,13 @@ type Snapshot struct {
 	// counts above already say how many.
 	Open          []Threat `json:"open"`
 	OpenTruncated bool     `json:"openTruncated,omitempty"`
+	// NewWindowSeconds is how long a threat stays flagged New after this
+	// server first sees it.
+	NewWindowSeconds int `json:"newWindowSeconds"`
+
+	// Activity is the console's recent activity feed. It is independent of
+	// OK: the feed failing never fails the snapshot.
+	Activity ActivityFeed `json:"activity"`
 
 	// SingleSite records that this tenant has only one site and group, which
 	// is why there is no per-site breakdown. Without it, a missing panel looks
@@ -256,15 +354,30 @@ func broadcast(data []byte) {
 type config struct {
 	baseURL      string
 	token        string
-	pollInterval time.Duration
+	fastInterval time.Duration
+	slowInterval time.Duration
 	trendDays    int
 	maxOpen      int
 }
 
 func loadConfig() config {
-	poll := 60
-	if n, err := strconv.Atoi(os.Getenv("S1_POLL_SECONDS")); err == nil && n >= 30 {
-		poll = n
+	// Fast tier: summaries, activity, queue head. Default 15s, floor 10s.
+	fast := 15
+	if n, err := strconv.Atoi(os.Getenv("S1_FAST_SECONDS")); err == nil && n > 0 {
+		fast = n
+		if fast < 10 {
+			fast = 10
+		}
+	}
+	// Slow tier: facets, licences, trend, full queue. S1_POLL_SECONDS keeps
+	// its old name so an existing .env still applies, but it now governs only
+	// this tier. Default 300s, floor 60s.
+	slow := 300
+	if n, err := strconv.Atoi(os.Getenv("S1_POLL_SECONDS")); err == nil && n > 0 {
+		slow = n
+		if slow < 60 {
+			slow = 60
+		}
 	}
 	trend := 14
 	if n, err := strconv.Atoi(os.Getenv("S1_TREND_DAYS")); err == nil && n >= 5 && n <= 60 {
@@ -282,7 +395,8 @@ func loadConfig() config {
 		// https://usea1-example.sentinelone.net
 		baseURL:      strings.TrimRight(strings.TrimSpace(os.Getenv("S1_BASE_URL")), "/"),
 		token:        strings.TrimSpace(os.Getenv("S1_API_TOKEN")),
-		pollInterval: time.Duration(poll) * time.Second,
+		fastInterval: time.Duration(fast) * time.Second,
+		slowInterval: time.Duration(slow) * time.Second,
 		trendDays:    trend,
 		maxOpen:      maxOpen,
 	}
@@ -297,6 +411,32 @@ func (c config) configured() bool {
 type client struct {
 	cfg  config
 	http *http.Client
+	// reqs counts every request made, so each tier can report its cost and
+	// tests can hold the request budget to account.
+	reqs atomic.Int64
+}
+
+// httpError is a non-2xx answer, kept typed so callers can react to the
+// status (the activity feed falls back from incremental mode on a 400).
+type httpError struct {
+	Path   string
+	Status int
+	Body   string
+}
+
+func (e *httpError) Error() string {
+	if e.Status == http.StatusUnauthorized {
+		return fmt.Sprintf("401 unauthorized: check S1_API_TOKEN, and that S1_BASE_URL is the console you log into (%s)", e.Body)
+	}
+	return fmt.Sprintf("%s returned %d: %s", e.Path, e.Status, e.Body)
+}
+
+func statusOf(err error) int {
+	var he *httpError
+	if errors.As(err, &he) {
+		return he.Status
+	}
+	return 0
 }
 
 func newClient(cfg config) *client {
@@ -321,6 +461,7 @@ func (c *client) get(ctx context.Context, path string, query url.Values, out any
 	// SentinelOne's scheme is "ApiToken", not "Bearer".
 	req.Header.Set("Authorization", "ApiToken "+c.cfg.token)
 	req.Header.Set("Accept", "application/json")
+	c.reqs.Add(1)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return err
@@ -333,10 +474,10 @@ func (c *client) get(ctx context.Context, path string, query url.Values, out any
 		return fmt.Errorf("%s: truncated response: %w", path, err)
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
-		return fmt.Errorf("401 unauthorized — check S1_API_TOKEN, and that S1_BASE_URL is the console you log into (currently %s)", c.cfg.baseURL)
+		return &httpError{Path: path, Status: resp.StatusCode, Body: "currently " + c.cfg.baseURL}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fmt.Errorf("%s returned %d: %s", path, resp.StatusCode, snippet(body))
+		return &httpError{Path: path, Status: resp.StatusCode, Body: snippet(body)}
 	}
 	if out == nil {
 		return nil
@@ -374,234 +515,6 @@ func snippet(b []byte) string {
 	return s
 }
 
-// --- Poller ---------------------------------------------------------------
-
-// StartPoller launches the background polling loop. Safe to call unconditionally.
-func StartPoller() {
-	cfg := loadConfig()
-	if !cfg.configured() {
-		logr.Info("[s1.StartPoller] SentinelOne is not configured (set S1_BASE_URL, S1_API_TOKEN) — the /s1 page will show a not-configured state")
-		setSnapshot(Snapshot{Configured: false, Status: "unknown"})
-		return
-	}
-	logr.Infof("[s1.StartPoller] Polling %s every %s", cfg.baseURL, cfg.pollInterval)
-	go func() {
-		poll(cfg)
-		ticker := time.NewTicker(cfg.pollInterval)
-		defer ticker.Stop()
-		for range ticker.C {
-			func() {
-				defer func() {
-					if r := recover(); r != nil {
-						logr.Errorf("[s1.poll] recovered from panic: %v", r)
-					}
-				}()
-				poll(cfg)
-			}()
-		}
-	}()
-}
-
-func poll(cfg config) {
-	cl := newClient(cfg)
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
-
-	// Verify auth first so a bad token or the wrong console reads as exactly
-	// that, rather than as an estate with nothing in it.
-	if err := cl.ping(ctx); err != nil {
-		setSnapshot(Snapshot{
-			Configured: true,
-			OK:         false,
-			Status:     "down",
-			BaseURL:    cfg.baseURL,
-			UpdatedAt:  time.Now().UTC().Format(time.RFC3339),
-			Error:      err.Error(),
-		})
-		logr.Warnf("[s1.poll] authentication/reachability check failed: %s", err.Error())
-		return
-	}
-
-	snap := Snapshot{
-		Configured: true,
-		BaseURL:    cfg.baseURL,
-		Console:    consoleName(cfg.baseURL),
-		UpdatedAt:  time.Now().UTC().Format(time.RFC3339),
-	}
-
-	var mu sync.Mutex
-	var firstErr error
-	note := func(err error) {
-		if err == nil {
-			return
-		}
-		mu.Lock()
-		if firstErr == nil {
-			firstErr = err
-		}
-		mu.Unlock()
-	}
-
-	// Everything below is independent, and this API has latency spikes to 24s,
-	// so the calls run concurrently with a small bound. Few enough requests
-	// that self-throttling is unnecessary - there are no rate-limit headers to
-	// react to, so the mitigation is simply not to be greedy.
-	//
-	// IMPORTANT: every goroutine writes into its OWN local, and the snapshot is
-	// assembled once after the pool drains. Nothing here writes a field of a
-	// struct that another goroutine assigns wholesale. An earlier version had
-	// one goroutine doing `snap.Agents = summary` while another did
-	// `snap.Agents.ActiveLicenses = n`, and whichever finished last won - which
-	// presented as licences reading "0 of 0" while the API plainly returned
-	// 956 of 1000. The same shape silently affected the two "new threats"
-	// counts, which were correct only by luck of scheduling.
-	var (
-		counts      ThreatCounts
-		agents      AgentCounts
-		singleSite  bool
-		licActive   int
-		licTotal    int
-		newToday    int
-		newThisWeek int
-		needsAction int
-		trendPts    []TrendPoint
-		openQueue   []Threat
-		openTrunc   bool
-		facets      = map[string][]NameCount{}
-	)
-
-	run := newPool(6)
-
-	run.do(func() {
-		got, err := cl.threatSummary(ctx)
-		note(err)
-		mu.Lock()
-		counts = got
-		mu.Unlock()
-	})
-	run.do(func() {
-		got, err := cl.agentSummary(ctx)
-		note(err)
-		mu.Lock()
-		agents = got
-		mu.Unlock()
-	})
-	run.do(func() {
-		single, active, total, err := cl.siteInfo(ctx)
-		note(err)
-		mu.Lock()
-		singleSite, licActive, licTotal = single, active, total
-		mu.Unlock()
-	})
-	run.do(func() {
-		n, err := cl.count(ctx, url.Values{"createdAt__gte": {s1Time(startOfLocalDay(0))}})
-		note(err)
-		mu.Lock()
-		newToday = n
-		mu.Unlock()
-	})
-	run.do(func() {
-		n, err := cl.count(ctx, url.Values{"createdAt__gte": {s1Time(startOfLocalDay(6))}})
-		note(err)
-		mu.Lock()
-		newThisWeek = n
-		mu.Unlock()
-	})
-
-	// Estate-wide facets, one tiny request each.
-	facet := func(key, param string, values []string) {
-		run.do(func() {
-			rows := make([]NameCount, 0, len(values))
-			for _, v := range values {
-				n, err := cl.count(ctx, url.Values{param: {v}})
-				note(err)
-				rows = append(rows, NameCount{Name: prettyEnum(v), Count: n})
-			}
-			sortTally(rows)
-			mu.Lock()
-			facets[key] = rows
-			mu.Unlock()
-		})
-	}
-	facet("verdict", "analystVerdicts", verdictValues)
-	facet("confidence", "confidenceLevels", confidenceValues)
-	facet("classification", "classifications", classificationValues)
-	facet("mitigation", "mitigationStatuses", mitigationValues)
-
-	run.do(func() {
-		got, err := cl.trend(ctx, cfg)
-		note(err)
-		mu.Lock()
-		trendPts = got
-		mu.Unlock()
-	})
-	run.do(func() {
-		got, truncated, err := cl.openThreats(ctx, cfg)
-		note(err)
-		mu.Lock()
-		openQueue, openTrunc = got, truncated
-		mu.Unlock()
-	})
-
-	run.wait()
-
-	// Assembled here, single-threaded, so the composition is obvious and no
-	// field can be clobbered by a sibling.
-	snap.Threats = counts
-	snap.Threats.NewToday = newToday
-	snap.Threats.NewThisWeek = newThisWeek
-	snap.Agents = agents
-	snap.Agents.ActiveLicenses = licActive
-	snap.Agents.TotalLicenses = licTotal
-	snap.SingleSite = singleSite
-	snap.Trend = trendPts
-	snap.Open = openQueue
-	snap.OpenTruncated = openTrunc
-	snap.AllVerdict = facets["verdict"]
-	snap.AllConfidence = facets["confidence"]
-	snap.AllClassification = facets["classification"]
-	snap.AllMitigation = facets["mitigation"]
-	needsAction = applyOpenBreakdowns(&snap, openQueue)
-	snap.Threats.NeedsAction = needsAction
-
-	if firstErr != nil {
-		snap.OK = false
-		snap.Status = "down"
-		snap.Error = firstErr.Error()
-		logr.Warnf("[s1.poll] refresh had errors: %s", firstErr.Error())
-		setSnapshot(snap)
-		return
-	}
-	snap.OK = true
-	snap.Status = healthOf(snap)
-	setSnapshot(snap)
-}
-
-// pool is a tiny bounded worker helper.
-type pool struct {
-	sem chan struct{}
-	wg  sync.WaitGroup
-}
-
-func newPool(n int) *pool { return &pool{sem: make(chan struct{}, n)} }
-
-func (p *pool) do(fn func()) {
-	p.wg.Add(1)
-	go func() {
-		defer p.wg.Done()
-		p.sem <- struct{}{}
-		defer func() { <-p.sem }()
-		defer func() {
-			if r := recover(); r != nil {
-				logr.Errorf("[s1.pool] recovered from panic: %v", r)
-			}
-		}()
-		fn()
-	}()
-}
-
-func (p *pool) wait() { p.wg.Wait() }
-
 // The enum values in use, as observed in the live console. Held as constants
 // because `classifications` is the one filter this API does NOT validate: a
 // typo there returns 200 with an empty result rather than an error, so a
@@ -612,15 +525,6 @@ var (
 	classificationValues = []string{"General", "Malware", "Ransomware"}
 	mitigationValues     = []string{"mitigated", "not_mitigated", "marked_as_benign"}
 )
-
-func (c *client) ping(ctx context.Context) error {
-	var out struct {
-		Data struct {
-			LatestAgentVersion string `json:"latestAgentVersion"`
-		} `json:"data"`
-	}
-	return c.get(ctx, "/web/api/v2.1/system/info", nil, &out)
-}
 
 // consoleName is the subdomain an analyst recognises ("usea1-example").
 func consoleName(base string) string {
@@ -745,9 +649,11 @@ func healthOf(s Snapshot) string {
 	// not-needing-mitigation is a decision, not a fault. Grading on it left
 	// this page permanently amber on an estate where every open threat was
 	// already contained.
+	//
+	// maliciousNotResolved is not used either, for the same reason: it counts
+	// contained threats that simply have not been closed out, which is the
+	// exact misreading ("84 active threats") this page exists to avoid.
 	case s.Threats.NeedsAction > 0 || hasFailedMitigation(s.Open):
-		return "degraded"
-	case s.Threats.MaliciousNotResolved > 0:
 		return "degraded"
 	default:
 		return "healthy"
@@ -868,45 +774,117 @@ func (r rawThreat) flatten() Threat {
 	t.NeedsAction = ti.MitigationStatus != "mitigated" &&
 		ti.MitigationStatus != "marked_as_benign" &&
 		ti.AnalystVerdict != "false_positive"
+	t.State = queueState(t)
 	return t
 }
 
-// openThreats fetches the working queue: everything not resolved, newest first.
-//
-// Page size 100. The documented maximum is 1000, but limit=1000 passes
-// validation and then truncates the response mid-stream, so it is not used.
-func (c *client) openThreats(ctx context.Context, cfg config) ([]Threat, bool, error) {
+// queueState puts an open threat in exactly one bucket. In progress wins
+// because someone has already picked it up; otherwise it is either still a
+// problem, contained, or judged harmless, and the last two only need closing.
+func queueState(t Threat) string {
+	switch {
+	case t.Status == "in_progress":
+		return StateInProgress
+	case t.NeedsAction:
+		return StateNotMitigated
+	case t.Mitigation == "marked_as_benign" || t.Verdict == "false_positive":
+		return StateWrittenOff
+	default:
+		return StateMitigated
+	}
+}
+
+// splitQueue tallies the open rows into the buckets the page leads with.
+func splitQueue(open []Threat, truncated bool, consoleUnresolved int) QueueSplit {
+	q := QueueSplit{Held: len(open), Truncated: truncated, ConsoleUnresolved: consoleUnresolved}
+	infected := map[string]bool{}
+	for _, t := range open {
+		switch t.State {
+		case StateInProgress:
+			q.InProgress++
+		case StateNotMitigated:
+			q.NotMitigated++
+		case StateWrittenOff:
+			q.WrittenOff++
+		default:
+			q.Mitigated++
+		}
+		if t.NeedsAction {
+			q.NeedsAction++
+		}
+		if len(t.FailedMitigations) > 0 {
+			q.FailedMitigation++
+		}
+		if t.RebootRequired {
+			q.RebootRequired++
+		}
+		if t.PendingActions {
+			q.PendingActions++
+		}
+		if t.New {
+			q.New++
+		}
+		if t.AgentInfected && t.Endpoint != "" && !infected[t.Endpoint] {
+			infected[t.Endpoint] = true
+			q.InfectedEndpoints = append(q.InfectedEndpoints, t.Endpoint)
+		}
+	}
+	q.AwaitingClose = q.Mitigated + q.WrittenOff
+	sort.Strings(q.InfectedEndpoints)
+	return q
+}
+
+// pageSize is the open-queue page size. The documented maximum is 1000, but
+// limit=1000 passes validation and then truncates the response mid-stream.
+const pageSize = 100
+
+// openPage reads one page of the working queue (unresolved and in progress),
+// newest first. last is true when there is nothing after this page.
+func (c *client) openPage(ctx context.Context, limit int, cursor string) (rows []Threat, next string, last bool, err error) {
+	q := url.Values{}
+	q.Set("limit", strconv.Itoa(limit))
+	q.Set("sortBy", "createdAt")
+	q.Set("sortOrder", "desc")
+	q.Set("incidentStatuses", "unresolved,in_progress")
+	if cursor != "" {
+		q.Set("cursor", cursor)
+	}
+	var page struct {
+		Data       []rawThreat `json:"data"`
+		Pagination struct {
+			NextCursor string `json:"nextCursor"`
+		} `json:"pagination"`
+	}
+	if err := c.get(ctx, "/web/api/v2.1/threats", q, &page); err != nil {
+		return nil, "", false, err
+	}
+	rows = make([]Threat, 0, len(page.Data))
+	for _, r := range page.Data {
+		rows = append(rows, r.flatten())
+	}
+	next = page.Pagination.NextCursor
+	return rows, next, next == "" || len(page.Data) < limit, nil
+}
+
+// openThreats fetches the whole working queue, up to maxOpen rows, in pages
+// of 100. truncated is true when the queue holds more than maxOpen.
+func (c *client) openThreats(ctx context.Context, maxOpen int) ([]Threat, bool, error) {
 	var out []Threat
 	cursor := ""
-	for len(out) < cfg.maxOpen {
-		pageSize := 100
-		if remaining := cfg.maxOpen - len(out); remaining < pageSize {
-			pageSize = remaining
+	for len(out) < maxOpen {
+		size := pageSize
+		if remaining := maxOpen - len(out); remaining < size {
+			size = remaining
 		}
-		q := url.Values{}
-		q.Set("limit", strconv.Itoa(pageSize))
-		q.Set("sortBy", "createdAt")
-		q.Set("sortOrder", "desc")
-		q.Set("incidentStatuses", "unresolved,in_progress")
-		if cursor != "" {
-			q.Set("cursor", cursor)
-		}
-		var page struct {
-			Data       []rawThreat `json:"data"`
-			Pagination struct {
-				NextCursor string `json:"nextCursor"`
-			} `json:"pagination"`
-		}
-		if err := c.get(ctx, "/web/api/v2.1/threats", q, &page); err != nil {
+		rows, next, last, err := c.openPage(ctx, size, cursor)
+		if err != nil {
 			return out, false, err
 		}
-		for _, r := range page.Data {
-			out = append(out, r.flatten())
-		}
-		if page.Pagination.NextCursor == "" || len(page.Data) == 0 {
+		out = append(out, rows...)
+		if last {
 			return out, false, nil
 		}
-		cursor = page.Pagination.NextCursor
+		cursor = next
 	}
 	return out, true, nil
 }
@@ -1008,27 +986,14 @@ func s1Time(t time.Time) string {
 	return t.UTC().Format("2006-01-02T15:04:05.000000Z")
 }
 
-// trend counts threats created per day, one countOnly request per day.
-//
-// Paging the threats themselves and bucketing locally would cost dozens of
-// multi-megabyte pages; this is N tiny requests instead, and each one is the
-// console's own count rather than something derived here.
-func (c *client) trend(ctx context.Context, cfg config) ([]TrendPoint, error) {
-	out := make([]TrendPoint, 0, cfg.trendDays)
-	var firstErr error
-	for i := cfg.trendDays - 1; i >= 0; i-- {
-		start := startOfLocalDay(i)
-		end := start.AddDate(0, 0, 1)
-		n, err := c.count(ctx, url.Values{
-			"createdAt__gte": {s1Time(start)},
-			"createdAt__lt":  {s1Time(end)},
-		})
-		if err != nil && firstErr == nil {
-			firstErr = err
-		}
-		out = append(out, TrendPoint{Date: start.Format("2006-01-02"), Created: n})
+// countCreated counts threats created in [from, to). A zero `to` is open-ended.
+// One ~60 byte countOnly request: the console's own count, not a derivation.
+func (c *client) countCreated(ctx context.Context, from, to time.Time) (int, error) {
+	q := url.Values{"createdAt__gte": {s1Time(from)}}
+	if !to.IsZero() {
+		q.Set("createdAt__lt", s1Time(to))
 	}
-	return out, firstErr
+	return c.count(ctx, q)
 }
 
 // --- On-demand threat detail ----------------------------------------------

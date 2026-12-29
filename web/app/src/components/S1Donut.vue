@@ -1,9 +1,9 @@
 <template>
-  <article class="dtile" :style="{ '--lead': leadColor }">
-    <header class="dh">
+  <article class="dtile text-slate-900 dark:text-slate-100" :style="{ '--lead': leadColor }">
+    <div class="dh">
       <h3 class="dt">{{ title }}</h3>
       <span v-if="sub" class="ds">{{ sub }}</span>
-    </header>
+    </div>
 
     <div class="dwrap">
       <Doughnut v-if="total > 0" :data="data" :options="options" />
@@ -59,7 +59,7 @@ const leadColor = computed(() => {
   return props.palette[best % props.palette.length]
 })
 const fmt = (n) => (n || 0).toLocaleString()
-const share = (n) => (total.value > 0 ? `${Math.round((n / total.value) * 100)}%` : '—')
+const share = (n) => (total.value > 0 ? `${Math.round((n / total.value) * 100)}%` : '0%')
 
 const data = computed(() => ({
   labels: props.rows.map(r => r.name),

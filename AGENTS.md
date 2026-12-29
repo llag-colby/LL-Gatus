@@ -29,8 +29,12 @@ Guidance for AI coding agents working in this repository.
   Must be the console you log into, **not** the `mgmt-<id>` host named in the
   token (that one 401s identically to a bad token)
 - `S1_API_TOKEN` — Service-user API token. Sent as `Authorization: ApiToken ...`
-- `S1_POLL_SECONDS` (default 60, min 30), `S1_TREND_DAYS` (default 14),
-  `S1_MAX_OPEN` (default 1000)
+- `S1_FAST_SECONDS` (default 15, min 10): the live tier. Threat summary,
+  agent summary and the activity feed every tick; the open queue's first page
+  only when something moved or it is over 60s old
+- `S1_POLL_SECONDS` (default 300, min 60): the slow tier only (licences,
+  estate facets, full queue, trend). Steady state is ~16 requests/min in all.
+  `S1_TREND_DAYS` (default 14), `S1_MAX_OPEN` (default 1000)
 - `JIRA_EFFORT_DAYS` — Window for the Team tab's timing analytics (default 30)
 - `JIRA_SLA_FRT_FIELD` / `JIRA_SLA_RES_FIELD` — SLA custom-field ids
   (defaults `customfield_10049` / `customfield_10050`; they differ per instance)
@@ -169,6 +173,11 @@ are surprising enough to cost an afternoon.
   summary object gives a confident "0 of 1000 in use"
 - **`/private/threats/summary` and `/private/agents/summary`** give the whole
   top row in two requests. Undocumented but populated
+- **"Unresolved" is not "active".** The console keeps a threat unresolved
+  until someone closes it, even after the agent killed or quarantined it, so
+  the summary's `notResolved` (the "84") is mostly contained threats awaiting
+  close-out. The headline is `queue.needsAction` (not mitigated, not benign);
+  `notResolved` is only shown inside the split that explains it
 - `incidentStatus` is only `unresolved` / `in_progress` / `resolved`, and
   `in_progress` is 0 tenant-wide — an "In Progress" tile will always read zero
 - `analystVerdicts=false_positive` and `mitigationStatuses=marked_as_benign`
