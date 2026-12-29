@@ -139,7 +139,7 @@ endpoints:
   # ---------- Decatur GMC ----------
   - name: Decatur GMC
     group: WAN 1 (Spectrum Fiber)
-    url: "icmp://71.86.70.190"
+    url: "icmp://71.86.70.185"
     interval: 60s
     conditions: ["[CONNECTED] == true"]
 
