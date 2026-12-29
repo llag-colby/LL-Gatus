@@ -205,6 +205,11 @@ func (a *API) createRouter(cfg *config.Config) *fiber.App {
 	// means editing is off, not open. See api/endpoint_targets.go for why these
 	// are treated differently from every other write route here.
 	apiV1Router.Get("/v1/endpoints/targets", GetEndpointTargets(cfg))
+	// Add / remove / restore ping checks from the dashboard. Static paths, so
+	// registered here before any :key route; gated like the PATCH below.
+	apiV1Router.Post("/v1/endpoints/targets", AddPingTarget(cfg))
+	apiV1Router.Post("/v1/endpoints/targets/remove", RemovePingTarget(cfg))
+	apiV1Router.Post("/v1/endpoints/targets/restore", RestorePingTarget)
 	apiV1Router.Patch("/v1/endpoints/:key/target", SetEndpointTarget(cfg))
 	apiV1Router.Delete("/v1/endpoints/:key/target", DeleteEndpointTarget(cfg))
 	// Collector metric history: the counts behind the phones, firewall and
@@ -239,6 +244,7 @@ func (a *API) createRouter(cfg *config.Config) *fiber.App {
 	app.Get("/s1", SinglePageApplication(cfg.UI))
 	app.Get("/wall", SinglePageApplication(cfg.UI))
 	app.Get("/settings", SinglePageApplication(cfg.UI))
+	app.Get("/pings", SinglePageApplication(cfg.UI))
 	// Health endpoint
 	healthHandler := health.Handler().WithJSON(true)
 	app.Get("/health", func(c *fiber.Ctx) error {

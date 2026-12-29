@@ -86,6 +86,20 @@ Use `alerting/provider/slack/` as the reference implementation. Every new provid
 - Static routes must still be registered **before** `:key` wildcards that would
   otherwise swallow them (e.g. `/v1/phones/sweep-pending` before `/v1/phones/:key`)
 
+## Ping targets edited from the dashboard
+
+`/pings` (Settings, Pings tab) changes, adds and removes ping rows at runtime,
+gated by the edit token (`data/edit_token` or `GATUS_EDIT_TOKEN`). Two files in
+`/data` hold it, and **config.yaml is no longer the whole truth** for pings:
+
+- `endpoint_targets.json`: address overrides, applied by the watchdog on the
+  next check with no reload
+- `endpoint_runtime.json`: rows added (always `icmp://`, 60s, `[CONNECTED]`)
+  and config.yaml rows removed. `config.applyRuntimeEndpoints` layers these on
+  at load, and `HasLoadedConfigurationBeenModified` reports a change so main's
+  reload loop (now every 5s) applies it. A bad entry is skipped and logged,
+  never allowed to make the config invalid, because invalid configs panic
+
 ## Testing
 
 - Config structs should have `*_test.go` files

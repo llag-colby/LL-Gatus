@@ -540,6 +540,8 @@ export const targetEditingEnabled = ref(false)
 // "editing is off" for the moment between opening the tab and the fetch
 // landing, which reads as a broken feature rather than a pending request.
 export const targetsLoaded = ref(false)
+// config.yaml checks removed from the dashboard, offered back by the editor.
+export const removedTargets = ref([])
 
 const EDIT_TOKEN_KEY = 'gatus:edit-token'
 export const editToken = ref(
@@ -565,6 +567,7 @@ export async function refreshEndpointTargets() {
     const next = {}
     for (const target of data.targets || []) next[target.key] = target
     endpointTargets.value = next
+    removedTargets.value = Array.isArray(data.removed) ? data.removed : []
   } catch (e) {
     // keep whatever we had; the menu shows the last known targets
   } finally {
@@ -603,4 +606,28 @@ async function writeTarget(key, method, body) {
 }
 
 export const setEndpointTarget = (key, url) => writeTarget(key, 'PATCH', { url })
+
+// Add / remove / restore a ping check. Same token, same result shape as
+// writeTarget. These change the SET of checks, which the server applies with a
+// config reload a few seconds later, so the caller re-reads the targets after.
+async function editCall(path, body) {
+  if (!editToken.value) return { ok: false, status: 401, message: 'An edit token is required.' }
+  try {
+    const response = await fetch(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${editToken.value}` },
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) {
+      return { ok: false, status: response.status, message: (await response.text()) || 'Request failed.' }
+    }
+    return { ok: true, status: response.status, data: await response.json() }
+  } catch (e) {
+    return { ok: false, status: 0, message: 'Could not reach the server.' }
+  }
+}
+export const addPingTarget = (name, group, host) =>
+  editCall('/api/v1/endpoints/targets', { name, group, host })
+export const removePingTarget = (key) => editCall('/api/v1/endpoints/targets/remove', { key })
+export const restorePingTarget = (key) => editCall('/api/v1/endpoints/targets/restore', { key })
 export const clearEndpointTarget = (key) => writeTarget(key, 'DELETE', null)

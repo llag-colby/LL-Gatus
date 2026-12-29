@@ -28,6 +28,7 @@ import (
 	"github.com/TwiN/gatus/v5/config/web"
 	"github.com/TwiN/gatus/v5/security"
 	"github.com/TwiN/gatus/v5/storage"
+	"github.com/TwiN/gatus/v5/targets"
 	"github.com/TwiN/logr"
 	"gopkg.in/yaml.v3"
 )
@@ -172,6 +173,12 @@ func (config *Config) GetExternalEndpointByKey(key string) *endpoint.ExternalEnd
 // HasLoadedConfigurationBeenModified returns whether one of the file that the
 // configuration has been loaded from has been modified since it was last read
 func (config *Config) HasLoadedConfigurationBeenModified() bool {
+	// A ping check added, removed or restored from the dashboard changes the
+	// endpoint set just as an edit to config.yaml would, so it reloads the same
+	// way. See targets/runtime.go.
+	if targets.RuntimeChangedSince(config.lastFileModTime) {
+		return true
+	}
 	lastMod := config.lastFileModTime.Unix()
 	fileInfo, err := os.Stat(config.configPath)
 	if err != nil {
@@ -291,6 +298,7 @@ func parseAndValidateConfigBytes(yamlBytes []byte) (config *Config, err error) {
 	if err = yaml.Unmarshal(yamlBytes, &config); err != nil {
 		return
 	}
+	applyRuntimeEndpoints(config)
 	// Check if the configuration file at least has endpoints configured
 	if config == nil || (len(config.Endpoints) == 0 && len(config.Suites) == 0) {
 		err = ErrNoEndpointOrSuiteInConfig
@@ -696,5 +704,78 @@ func ValidateAndSetConcurrencyDefaults(config *Config) {
 		logr.Debugf("[config.ValidateAndSetConcurrencyDefaults] Setting default concurrency to %d", config.Concurrency)
 	} else {
 		logr.Debugf("[config.ValidateAndSetConcurrencyDefaults] Using configured concurrency of %d", config.Concurrency)
+	}
+}
+
+// applyRuntimeEndpoints layers the dashboard's ping adds and removes (persisted
+// in /data, see targets/runtime.go) onto the endpoints parsed from config.yaml.
+//
+// It runs BEFORE validation, and it never makes a config invalid: an invalid
+// config panics at startup, and a dashboard edit must not be able to crash-loop
+// the server. So a retired key is simply dropped, and an added check that
+// collides with an existing key or fails validation on its own is skipped and
+// logged rather than passed on to fail the whole load.
+func applyRuntimeEndpoints(config *Config) {
+	if config == nil {
+		return
+	}
+	removed := targets.RemovedKeys()
+	if len(removed) > 0 {
+		kept := make([]*endpoint.Endpoint, 0, len(config.Endpoints))
+		for _, ep := range config.Endpoints {
+			if removed[ep.Key()] {
+				logr.Infof("[config.applyRuntimeEndpoints] Skipping %s: removed from the dashboard", ep.Key())
+				continue
+			}
+			kept = append(kept, ep)
+		}
+		config.Endpoints = kept
+	}
+	added := targets.Added()
+	if len(added) == 0 {
+		return
+	}
+	taken := make(map[string]bool, len(config.Endpoints)+len(config.ExternalEndpoints))
+	for _, ep := range config.Endpoints {
+		taken[ep.Key()] = true
+	}
+	for _, ee := range config.ExternalEndpoints {
+		taken[ee.Key()] = true
+	}
+	for _, a := range added {
+		ep := NewPingEndpoint(a.Name, a.Group, a.URL)
+		key := ep.Key()
+		if taken[key] {
+			logr.Warnf("[config.applyRuntimeEndpoints] Skipping dashboard check %s: config.yaml already has that card and row", key)
+			continue
+		}
+		// Gatus's own validation accepts "icmp://" with no host, so check the
+		// target shape first: always a ping, always with a host. The API never
+		// writes anything else, but /data is a hand-editable file.
+		if err := targets.Validate("icmp://placeholder", a.URL); err != nil {
+			logr.Errorf("[config.applyRuntimeEndpoints] Skipping invalid dashboard check %s: %s", key, err.Error())
+			continue
+		}
+		// Validate a throwaway copy, so the endpoint handed on is untouched and
+		// the normal validation pass sees it exactly as config.yaml would.
+		if err := NewPingEndpoint(a.Name, a.Group, a.URL).ValidateAndSetDefaults(); err != nil {
+			logr.Errorf("[config.applyRuntimeEndpoints] Skipping invalid dashboard check %s: %s", key, err.Error())
+			continue
+		}
+		taken[key] = true
+		config.Endpoints = append(config.Endpoints, ep)
+	}
+}
+
+// NewPingEndpoint builds the endpoint every dashboard-added check uses: an ICMP
+// ping every 60 seconds that passes when the host answers. The same shape as
+// the WAN rows in config.yaml.
+func NewPingEndpoint(name, group, url string) *endpoint.Endpoint {
+	return &endpoint.Endpoint{
+		Name:       name,
+		Group:      group,
+		URL:        url,
+		Interval:   60 * time.Second,
+		Conditions: []endpoint.Condition{"[CONNECTED] == true"},
 	}
 }

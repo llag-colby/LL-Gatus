@@ -57,6 +57,11 @@ const routes = [
         path: '/settings',
         name: 'Settings',
         component: SettingsView
+    },
+    {
+        // Straight to the ping editor (change, add or remove IPs).
+        path: '/pings',
+        redirect: { path: '/settings', query: { tab: 'targets' } }
     }
 ];
 

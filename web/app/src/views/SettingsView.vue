@@ -180,68 +180,7 @@
 
           <!-- ----------------------------------------------- TARGETS ----- -->
           <section v-else-if="tab === 'targets'" class="pane">
-            <div class="pane-head">
-              <div>
-                <h2 class="pane-h2">Target overrides</h2>
-                <p class="pane-p">
-                  Re-points made from the dashboard. They live in /data and survive a deploy, so
-                  nothing else shows them.
-                </p>
-              </div>
-              <span class="pill" :class="targetEditingEnabled ? 'pill-ok' : 'pill-off'">
-                {{ targetEditingEnabled ? 'editing enabled' : 'editing disabled' }}
-              </span>
-            </div>
-
-            <p v-if="!overridden.length" class="empty">
-              No overrides. Every check runs against the address in config.yaml.
-            </p>
-            <div v-else class="list">
-              <div v-for="t in overridden" :key="t.key" class="lrow">
-                <span class="dot seg-degraded" aria-hidden="true"></span>
-                <div class="lmain">
-                  <span class="strong">{{ t.name }}</span> <span class="dim">{{ t.group }}</span>
-                  <div class="swap">
-                    <span class="mono dim strike">{{ t.configured || 'unset' }}</span>
-                    <ArrowRight class="h-3 w-3 dim" />
-                    <span class="mono warn">{{ t.effective || 'unset' }}</span>
-                  </div>
-                </div>
-                <button class="btn tight" @click="resetTarget(t.key)"
-                  :disabled="!targetEditingEnabled || busyKeys.has(t.key)">
-                  <RotateCcw class="h-3 w-3" />Reset
-                </button>
-              </div>
-            </div>
-
-            <div v-if="targetEditingEnabled" class="tokenbox">
-              <div class="tokenhead">
-                <KeyRound class="h-3.5 w-3.5" />
-                <span class="eyebrow">Edit token</span>
-                <span class="pill" :class="editToken ? 'pill-ok' : 'pill-off'">
-                  {{ editToken ? 'held in this browser' : 'not set' }}
-                </span>
-              </div>
-              <div class="tokenrow">
-                <template v-if="editToken">
-                  <span class="mono dim">{{ maskedToken }}</span>
-                  <button class="btn tight" @click="forgetToken">Forget</button>
-                </template>
-                <template v-else>
-                  <input v-model="tokenInput" class="inp mono" type="password"
-                    placeholder="paste GATUS_EDIT_TOKEN" autocomplete="off" spellcheck="false" />
-                  <button class="btn tight" @click="saveToken" :disabled="!tokenInput.trim()">Hold it</button>
-                </template>
-              </div>
-              <p class="foot">
-                Read it on the box with <code>cat data/edit_token</code>. It is kept in this browser
-                only and never sent anywhere but the target routes.
-              </p>
-            </div>
-            <p v-else class="foot">
-              The server has no edit token, so the target routes refuse every write. Unset means off,
-              not open.
-            </p>
+            <PingEditor :statuses="rows" />
           </section>
 
           <!-- ------------------------------------------------ LAYOUT ----- -->
@@ -390,7 +329,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import {
-  ArrowLeft, ArrowRight, RefreshCw, RotateCcw, Play, Pause, Eye, KeyRound,
+  ArrowLeft, ArrowRight, RefreshCw, RotateCcw, Play, Pause, Eye,
   Search, ChevronDown, ClipboardCopy, PhoneCall, Shield, Wifi, FolderTree,
   Server, Activity, Gauge, ListTree, Crosshair, LayoutGrid, SlidersHorizontal,
 } from 'lucide-vue-next'
@@ -401,11 +340,12 @@ import {
   historyRange, setHistoryRange, HISTORY_RANGES,
   layout, refreshLayout, setCardHidden, resetLayout,
   monitoringDisabled, refreshMonitoring, setMonitored,
-  endpointTargets, targetEditingEnabled, refreshEndpointTargets,
-  editToken, setEditToken, clearEndpointTarget,
+  endpointTargets, refreshEndpointTargets,
   now, addToast,
 } from '@/store'
 import { prettifyTimestamp } from '@/utils/time'
+import PingEditor from '@/components/PingEditor.vue'
+import { useRoute } from 'vue-router'
 
 // A result older than this means whatever produces it has stopped. Native
 // checks run every 60s and the slowest collector sweeps every 120s, so five
@@ -413,7 +353,9 @@ import { prettifyTimestamp } from '@/utils/time'
 const STALE_MIN = 5
 const STALE_MS = STALE_MIN * 60 * 1000
 
-const tab = ref('feeds')
+const route = useRoute()
+const TAB_IDS = ['feeds', 'checks', 'targets', 'layout', 'display']
+const tab = ref(TAB_IDS.includes(route.query.tab) ? route.query.tab : 'feeds')
 const busy = ref(false)
 const busyKeys = reactive(new Set())
 const build = ref('')
@@ -569,26 +511,6 @@ const overridden = computed(() =>
     .filter((t) => t && t.overridden)
     .sort((a, b) => (a.name + a.group).localeCompare(b.name + b.group)))
 
-const tokenInput = ref('')
-const maskedToken = computed(() => {
-  const t = editToken.value || ''
-  return t.length <= 8 ? '•'.repeat(t.length) : `${t.slice(0, 4)}${'•'.repeat(8)}${t.slice(-4)}`
-})
-const saveToken = () => { setEditToken(tokenInput.value); tokenInput.value = '' }
-const forgetToken = () => { setEditToken(''); addToast('Edit token forgotten in this browser', 'info') }
-
-const resetTarget = async (key) => {
-  busyKeys.add(key)
-  try {
-    const result = await clearEndpointTarget(key)
-    addToast(result.ok ? 'Target reset to config' : (result.message || 'Could not reset that target'),
-      result.ok ? 'success' : 'error')
-    await refreshEndpointTargets()
-  } finally {
-    busyKeys.delete(key)
-  }
-}
-
 // --- layout --------------------------------------------------------------
 const cards = computed(() => (layout.value && layout.value.cards) || {})
 const hiddenCards = computed(() =>
@@ -671,7 +593,7 @@ const tabs = computed(() => {
   return [
     { id: 'feeds', label: 'Feeds', icon: Gauge, badge: feeds.value.filter((f) => f.stale || f.failing).length || 0, tone: 'bad' },
     { id: 'checks', label: 'Checks', icon: ListTree, badge: trouble || 0, tone: 'bad' },
-    { id: 'targets', label: 'Targets', icon: Crosshair, badge: overridden.value.length || 0, tone: 'warn' },
+    { id: 'targets', label: 'Pings', icon: Crosshair, badge: overridden.value.length || 0, tone: 'warn' },
     { id: 'layout', label: 'Layout', icon: LayoutGrid, badge: hiddenCards.value.length + layoutStats.value.hiddenRows || 0, tone: 'warn' },
     { id: 'display', label: 'Display', icon: SlidersHorizontal, badge: 0, tone: '' },
   ]

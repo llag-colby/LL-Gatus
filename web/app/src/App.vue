@@ -101,6 +101,15 @@
                   <span class="navlabel">SentinelOne</span>
                 </router-link>
                 <router-link
+                  to="/pings"
+                  class="inline-flex items-center justify-center h-9 w-9 rounded-md hover:bg-accent transition-colors"
+                  data-tooltip="Ping targets: change, add or remove IPs"
+                  data-tip-pos="bottom"
+                  aria-label="Ping targets"
+                >
+                  <Crosshair class="h-5 w-5" />
+                </router-link>
+                <router-link
                   to="/settings"
                   class="inline-flex items-center justify-center h-9 w-9 rounded-md hover:bg-accent transition-colors"
                   data-tooltip="Settings"
@@ -164,7 +173,7 @@
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
-import { Maximize, Minimize, RefreshCw, SlidersHorizontal, Volume2, VolumeX } from 'lucide-vue-next'
+import { Maximize, Minimize, RefreshCw, SlidersHorizontal, Crosshair, Volume2, VolumeX } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import SearchBar from './components/SearchBar.vue'
 import SimulatePanel from './components/SimulatePanel.vue'

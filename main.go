@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -56,6 +57,8 @@ func main() {
 	logr.Info("Shutting down")
 }
 
+var backgroundPollersOnce sync.Once
+
 func start(cfg *config.Config) {
 	go controller.Handle(cfg)
 	metrics.InitializePrometheusMetrics(cfg, nil)
@@ -71,8 +74,14 @@ func start(cfg *config.Config) {
 	// opened, so /data/auth.db is neither created nor read, and no bootstrap
 	// admin password is generated at startup.
 	watchdog.Monitor(cfg)
-	jira.StartPoller()        // background Jira service-desk metrics (no-op unless configured)
-	sentinelone.StartPoller() // background SentinelOne threat metrics (no-op unless configured)
+	// start() runs again on every config reload, and neither poller is stopped
+	// by stop(), so starting them here unguarded added one more Jira and one
+	// more SentinelOne polling loop per reload, forever. Both read only
+	// environment variables, never config.yaml, so once per process is right.
+	backgroundPollersOnce.Do(func() {
+		jira.StartPoller()        // background Jira service-desk metrics (no-op unless configured)
+		sentinelone.StartPoller() // background SentinelOne threat metrics (no-op unless configured)
+	})
 	go listenToConfigurationFileChanges(cfg)
 }
 
@@ -246,7 +255,11 @@ func closeTunnels(cfg *config.Config) {
 
 func listenToConfigurationFileChanges(cfg *config.Config) {
 	for {
-		time.Sleep(30 * time.Second)
+		// 5s rather than upstream's 30s: a ping added or removed from the
+		// dashboard is applied through this same reload, and an operator who
+		// just clicked Add should see the row appear, not wait half a minute.
+		// The check itself is one stat() and a mutex read.
+		time.Sleep(5 * time.Second)
 		if cfg.HasLoadedConfigurationBeenModified() {
 			logr.Info("[main.listenToConfigurationFileChanges] Configuration file has been modified")
 			stop(cfg)
