@@ -186,6 +186,13 @@ are surprising enough to cost an afternoon.
   health on it leaves the page permanently amber. Grade on the open queue
 - Site/group are single-valued in this tenant (1 site, 1 group, 956 agents), so
   a per-site breakdown is degenerate. Group by endpoint, OS or machine type
+- **Vulnerabilities (CVE panel) are unverified against this tenant.** They are
+  read from `/web/api/v2.1/application-management/risks` every 30 minutes on
+  their own loop (`sentinelone/vulns.go`), sending only `limit` and `cursor`
+  because any other parameter could 400. Severity and counts are rolled up in
+  Go from the rows, and the row fields are decoded leniently. A 401/403/404
+  shows "unavailable" in the panel and never fails the page. If the real
+  console's field names differ, fix `parseVulnRow`, not the panel
 - `/sites` and `/groups` payloads carry a `registrationToken` per row. It
   enrols agents — never read it into a snapshot or a log
 

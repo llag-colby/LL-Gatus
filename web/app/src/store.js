@@ -1,4 +1,4 @@
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, onMounted, onUnmounted } from 'vue'
 import { keyPath } from '@/utils/keys'
 
 // Reads a value from window.config, ignoring unreplaced Go template placeholders.
@@ -26,8 +26,17 @@ export const controls = reactive({
 })
 
 // Asks the dashboard to re-fetch its data. Home.vue listens for this event.
-export function requestRefresh() {
-  window.dispatchEvent(new CustomEvent('gatus:refresh'))
+// One refresh signal for every page: the header's refresh button sends it
+// (auto: false) and the header's refresh-interval timer sends it (auto: true).
+export function requestRefresh(auto = false) {
+  window.dispatchEvent(new CustomEvent('gatus:refresh', { detail: { auto } }))
+}
+
+// A page calls this once in setup to reload its data on that signal.
+export function useRefresh(fn) {
+  const handler = (event) => fn(event && event.detail ? event.detail : { auto: false })
+  onMounted(() => window.addEventListener('gatus:refresh', handler))
+  onUnmounted(() => window.removeEventListener('gatus:refresh', handler))
 }
 
 // --- Toast notifications (bottom-right; rendered by ToastContainer) ---

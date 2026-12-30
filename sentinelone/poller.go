@@ -92,6 +92,9 @@ type poller struct {
 	// when the baseline was taken, and is therefore not news.
 	firstSeen map[string]time.Time
 	baselined bool
+
+	// vulnerability loop (vulns.go)
+	vulns Vulns
 }
 
 func newPoller(cfg config) *poller {
@@ -125,6 +128,7 @@ func StartPoller() {
 	p.mu.Unlock()
 	go loop("fast", cfg.fastInterval, p.fastTick)
 	go loop("slow", cfg.slowInterval, p.slowTick)
+	go loop("vulns", vulnInterval, p.vulnTick)
 }
 
 // loop runs fn now and then on every tick. A tick that arrives while fn is
@@ -559,6 +563,7 @@ func (p *poller) buildLocked() Snapshot {
 		Console:          consoleName(p.cfg.baseURL),
 		NewWindowSeconds: int(NewWindow / time.Second),
 		Tiers:            Tiers{Fast: p.fast, Slow: p.slow},
+		Vulns:            p.vulns,
 	}
 	ranFast, ranSlow := p.fast.UpdatedAt != "", p.slow.UpdatedAt != ""
 	snap.Ready = ranFast || ranSlow

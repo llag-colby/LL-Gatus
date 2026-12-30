@@ -287,6 +287,10 @@ type Snapshot struct {
 	// OK: the feed failing never fails the snapshot.
 	Activity ActivityFeed `json:"activity"`
 
+	// Vulns is the Application Risk (CVE) rollup, read every 30 minutes on
+	// its own loop. Like the feed, it never fails the snapshot.
+	Vulns Vulns `json:"vulns"`
+
 	// SingleSite records that this tenant has only one site and group, which
 	// is why there is no per-site breakdown. Without it, a missing panel looks
 	// like a bug rather than a fact about the estate.

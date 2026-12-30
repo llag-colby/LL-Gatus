@@ -38,7 +38,7 @@
             <div class="flex items-center gap-2 sm:gap-3 flex-wrap justify-end grow">
               <SearchBar />
 
-              <div class="flex items-center gap-1">
+              <div class="flex flex-wrap items-center justify-end gap-1">
                 <SimulatePanel />
                 <Button
                   variant="ghost"
@@ -101,6 +101,7 @@
                   <span class="navlabel">SentinelOne</span>
                 </router-link>
                 <router-link
+                  v-if="showPings"
                   to="/pings"
                   class="inline-flex items-center justify-center h-9 w-9 rounded-md hover:bg-accent transition-colors"
                   data-tooltip="Ping targets: change, add or remove IPs"
@@ -121,6 +122,7 @@
                        only matches <img>, so this needs no workaround. -->
                   <SlidersHorizontal class="h-5 w-5" />
                 </router-link>
+                <HeaderControls />
               </div>
 
               <!-- Optional configured navigation buttons -->
@@ -183,12 +185,17 @@ import Tooltip from './components/Tooltip.vue'
 import Loading from './components/Loading.vue'
 import jiraIcon from '@/assets/jira.png'
 import s1Icon from '@/assets/sentinelone.png'
+import HeaderControls from '@/components/HeaderControls.vue'
 import { requestRefresh, soundEnabled, setSoundEnabled, applyStatusColors, isFullscreen } from '@/store'
 import { unlockAudio } from '@/utils/sounds'
 import { installTooltips, hideTooltip } from '@/utils/tooltip'
 import { installWallGuard, wallMode } from '@/utils/wallguard'
 
 const route = useRoute()
+// The ping editor button belongs to the status pages (the wall of pings),
+// not to SentinelOne, Jira or the command wall.
+const PING_ROUTES = new Set(['Home', 'SiteOverview', 'EndpointDetails'])
+const showPings = computed(() => PING_ROUTES.has(route.name))
 
 // State
 const retrievedConfig = ref(false)

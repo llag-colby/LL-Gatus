@@ -230,7 +230,6 @@
       </div>
     </div>
 
-    <Settings @refreshData="fetchData" />
   </div>
 </template>
 
@@ -243,10 +242,9 @@ import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import StatusBadge from '@/components/StatusBadge.vue'
 import EndpointCard from '@/components/EndpointCard.vue'
 import MonitorToggle from '@/components/MonitorToggle.vue'
-import Settings from '@/components/Settings.vue'
 import RangeSelector from '@/components/RangeSelector.vue'
 import HistoryChart from '@/components/HistoryChart.vue'
-import { addToast, historyRange, setHistoryRange } from '@/store'
+import { addToast, historyRange, setHistoryRange, useRefresh } from '@/store'
 import Loading from '@/components/Loading.vue'
 import ResponseTimeChart from '@/components/ResponseTimeChart.vue'
 import { generatePrettyTimeAgo, generatePrettyTimeDifference } from '@/utils/time'
@@ -681,6 +679,9 @@ onUnmounted(() => {
   // writing to refs after the view is gone.
   uptimeRequestId++
 })
+
+// Header refresh button and refresh-interval timer.
+useRefresh(() => fetchData())
 </script>
 
 <style scoped>

@@ -281,7 +281,6 @@
     </div>
 
     <JiraTicketPanel :issue-key="openKey" @close="openKey = ''" />
-    <Settings v-if="!isFullscreen" @refreshData="fetchMetrics" />
   </div>
 </template>
 
@@ -289,9 +288,8 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { ArrowLeft, RefreshCw, AlertTriangle, Gauge, Rows3, LayoutGrid, Users, LayoutDashboard, ExternalLink } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
-import Settings from '@/components/Settings.vue'
 import { generatePrettyTimeAgo } from '@/utils/time'
-import { isFullscreen, now as serverNow } from '@/store'
+import { isFullscreen, now as serverNow, useRefresh } from '@/store'
 import jiraIcon from '@/assets/jira.png'
 import JiraTicketPanel from '@/components/JiraTicketPanel.vue'
 import JiraKanban from '@/components/JiraKanban.vue'
@@ -594,6 +592,9 @@ onUnmounted(() => {
   if (tick) clearInterval(tick)
   if (fallback) clearInterval(fallback)
 })
+
+// Header refresh button and refresh-interval timer.
+useRefresh(() => fetchMetrics())
 </script>
 
 <style scoped>

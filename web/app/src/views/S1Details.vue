@@ -44,20 +44,15 @@
 
         <!-- Stats: one strip, hairline dividers. -->
         <div v-if="ready" :class="[T.surface, 'grid flex-none grid-cols-2 overflow-hidden md:grid-cols-3 xl:grid-cols-5']">
-          <component :is="s.filter && !wall ? 'button' : 'div'" v-for="(s, i) in stats" :key="s.id"
-            type="button" @click="s.filter && !wall && setFilter(filter === s.filter ? 'all' : s.filter)"
-            :data-tooltip="s.tip || null"
-            :class="['flex min-w-0 flex-col items-start px-4 py-3 text-left', T.focus,
-              i > 0 ? ['border-l', T.line] : '',
-              s.filter && !wall ? T.hover : '',
-              filter === s.filter && !wall ? 'bg-[#f3f7ff] dark:bg-[#1c2f53]/50' : '']">
+          <div v-for="(s, i) in stats" :key="s.id" :data-tooltip="s.tip || null"
+            :class="['flex min-w-0 flex-col items-start px-4 py-3 text-left', i > 0 ? ['border-l', T.line] : '']">
             <span :class="[T.ink2, wall ? 'text-[15px]' : 'text-[12px]']">{{ s.label }}</span>
             <span :class="[s.tone ? TONE[s.tone].text : T.ink, wall ? 'text-[40px]' : 'text-[22px]', 'font-semibold leading-tight tabular-nums']">{{ s.value }}</span>
             <div v-if="s.split" :class="[T.track, 'my-1 flex h-1.5 w-full max-w-[12rem] overflow-hidden rounded-full']">
               <div v-for="seg in s.split" :key="seg.label" :class="TONE[seg.tone].fill" :style="{ width: seg.pct + '%' }"></div>
             </div>
             <span :class="[T.ink3, wall ? 'text-[14px]' : 'text-[12px]', 'max-w-full truncate']">{{ s.sub }}</span>
-          </component>
+          </div>
         </div>
         <div v-else :class="[T.surface, 'grid h-[92px] flex-none grid-cols-5 gap-4 p-4']" aria-label="Loading">
           <div v-for="n in 5" :key="n" :class="[T.track, 'animate-pulse rounded-lg']"></div>
@@ -65,8 +60,16 @@
 
         <!-- Work area -->
         <div :class="['grid gap-4 xl:grid-cols-[minmax(0,1fr)_400px]', wall ? 'min-h-0 flex-1' : 'xl:h-[calc(100vh-15rem)] xl:min-h-[34rem]']">
-          <S1Machines :class="wall || isXl ? 'min-h-0' : 'h-[32rem]'" :machines="machines" :active="filter" :now="now" :wall="wall"
-            @filter="setFilter" @open="m => openMachineName = m.name" />
+          <div class="flex min-h-0 min-w-0 flex-col gap-4">
+            <!-- Machines only when one needs a person. Without CVE data, every
+                 machine with an open threat, so the column is never empty. -->
+            <S1Attention v-if="attention.length" :machines="attention" :now="now" :wall="wall"
+              @open="m => openMachineName = m.name" />
+            <S1Attention v-else-if="!vulnsAvailable && machines.length" title="Open threats" :machines="machines" :limit="24"
+              :now="now" :wall="wall" @open="m => openMachineName = m.name" />
+            <S1Vulns :class="vulnsAvailable ? (wall || isXl ? 'min-h-0 flex-1' : 'h-[30rem]') : 'flex-none'"
+              :vulns="snap.vulns || {}" :now="now" :wall="wall" />
+          </div>
           <div class="flex min-h-0 min-w-0 flex-col gap-4">
             <S1Activity :class="wall || isXl ? 'min-h-0 flex-1' : 'h-[24rem]'" :feed="snap.activity || {}" :now="now" :wall="wall"
               @open="openFromActivity" />
@@ -80,20 +83,19 @@
     <S1MachinePanel v-if="openMachine" :machine="openMachine" :base-url="snap.baseUrl || ''" :now="now"
       @close="openMachineName = ''" />
 
-    <Settings v-if="!wall" @refreshData="fetchMetrics" />
   </div>
 </template>
 
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { ArrowLeft, RefreshCw, AlertTriangle, ExternalLink, ShieldOff } from 'lucide-vue-next'
-import Settings from '@/components/Settings.vue'
-import S1Machines from '@/components/s1/S1Machines.vue'
+import S1Attention from '@/components/s1/S1Attention.vue'
+import S1Vulns from '@/components/s1/S1Vulns.vue'
 import S1Activity from '@/components/s1/S1Activity.vue'
 import S1Fleet from '@/components/s1/S1Fleet.vue'
 import S1MachinePanel from '@/components/s1/S1MachinePanel.vue'
 import { T, TONE, fmt, isNew, machinesFrom } from '@/components/s1/s1'
-import { isFullscreen, now as serverNow } from '@/store'
+import { isFullscreen, now as serverNow, useRefresh } from '@/store'
 import s1Icon from '@/assets/sentinelone.png'
 
 const snap = ref({ configured: false, ok: false, ready: false, status: 'unknown', threats: {}, agents: {}, queue: {} })
@@ -120,6 +122,8 @@ const open = computed(() => snap.value.open || [])
 const newWindowMs = computed(() => (snap.value.newWindowSeconds || 600) * 1000)
 const newCount = computed(() => open.value.filter(th => isNew(th, now.value, newWindowMs.value)).length)
 const machines = computed(() => machinesFrom(open.value, now.value, newWindowMs.value))
+const attention = computed(() => machines.value.filter(m => m.needsAction || m.failed || m.infected))
+const vulnsAvailable = computed(() => !!(snap.value.vulns && snap.value.vulns.available))
 const openMachine = computed(() => machines.value.find(m => m.name === openMachineName.value) || null)
 
 // --- stats --------------------------------------------------------------------
@@ -136,30 +140,19 @@ const stats = computed(() => {
   ]
   const held = parts.reduce((n, x) => n + x.n, 0) || 1
   return [
-    { id: 'action', filter: 'action', label: 'Needs action', value: fmt(q.needsAction),
+    { id: 'action', label: 'Needs action', value: fmt(q.needsAction),
       tone: q.needsAction ? 'err' : 'ok', sub: q.needsAction ? 'Not stopped yet' : 'All clear' },
-    { id: 'failed', filter: 'failed', label: 'Failed actions', value: fmt(q.failedMitigation),
+    { id: 'failed', label: 'Failed actions', value: fmt(q.failedMitigation),
       tone: q.failedMitigation ? 'err' : '', sub: q.failedMitigation ? 'Kill or quarantine failed' : 'None' },
-    { id: 'infected', filter: 'infected', label: 'Infected', value: fmt(infected),
+    { id: 'infected', label: 'Infected', value: fmt(infected),
       tone: infected ? 'err' : '', sub: infected ? (q.infectedEndpoints || []).slice(0, 2).join(', ') || 'machines' : 'None' },
-    { id: 'new', filter: 'new', label: 'New today', value: fmt(th.newToday),
+    { id: 'new', label: 'New today', value: fmt(th.newToday),
       tone: newCount.value ? 'blue' : '', sub: `${fmt(th.newThisWeek)} this week` },
     { id: 'open', label: 'Unresolved', value: fmt(unresolved), sub: `${fmt(q.awaitingClose)} only need closing`,
       split: parts.filter(x => x.n).map(x => ({ ...x, pct: (x.n / held) * 100 })),
       tip: parts.map(x => `${x.n} ${x.label}`).join(', ') + '. SentinelOne keeps a threat open until someone closes it, even after it is stopped.' },
   ]
 })
-
-// --- list filter, shared by the tiles and the list ------------------------
-const FILTER_KEY = 'gatus.s1.filter'
-const readFilter = () => {
-  try { return localStorage.getItem(FILTER_KEY) || 'all' } catch (e) { return 'all' }
-}
-const filter = ref(readFilter())
-const setFilter = (f) => {
-  filter.value = f || 'all'
-  try { localStorage.setItem(FILTER_KEY, filter.value) } catch (e) { /* private mode: not remembered */ }
-}
 
 // --- freshness --------------------------------------------------------------
 const fastEverySec = computed(() => (snap.value.tiers && snap.value.tiers.fast && snap.value.tiers.fast.intervalSeconds) || 15)
@@ -289,6 +282,9 @@ onUnmounted(() => {
   window.removeEventListener('keydown', onKey)
   document.title = 'SentinelOne'
 })
+
+// Header refresh button and refresh-interval timer.
+useRefresh(() => fetchMetrics())
 </script>
 
 <style scoped>

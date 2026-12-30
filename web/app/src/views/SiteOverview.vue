@@ -216,7 +216,6 @@
       </template>
     </div>
 
-    <Settings @refreshData="fetchAll" />
   </div>
 </template>
 
@@ -226,11 +225,10 @@ import { useRoute } from 'vue-router'
 import { ArrowLeft, RefreshCw, ChevronRight, ArrowUpCircle, ArrowDownCircle, AlertTriangle, PlayCircle } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import Loading from '@/components/Loading.vue'
-import Settings from '@/components/Settings.vue'
 import CardSettingsMenu from '@/components/CardSettingsMenu.vue'
 import RangeSelector from '@/components/RangeSelector.vue'
 import HistoryChart from '@/components/HistoryChart.vue'
-import { now, isMonitored, historyRange, setHistoryRange, historyRangeMs } from '@/store'
+import { now, isMonitored, historyRange, setHistoryRange, historyRangeMs, useRefresh } from '@/store'
 import { generatePrettyTimeAgo, generatePrettyTimeDifference, DISPLAY_TIMEZONE } from '@/utils/time'
 
 const route = useRoute()
@@ -1067,6 +1065,9 @@ onMounted(() => {
 onUnmounted(() => {
   if (es) { es.close(); es = null }
 })
+
+// Header refresh button and refresh-interval timer.
+useRefresh(() => fetchAll())
 </script>
 
 <style scoped>

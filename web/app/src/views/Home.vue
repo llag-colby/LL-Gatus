@@ -98,7 +98,6 @@
       </div>
     </div>
 
-    <Settings @refreshData="fetchData" />
   </div>
 </template>
 
@@ -108,7 +107,6 @@ import { AlertCircle, ChevronLeft, ChevronRight } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import LocationCard from '@/components/LocationCard.vue'
 import SuiteCard from '@/components/SuiteCard.vue'
-import Settings from '@/components/Settings.vue'
 import Loading from '@/components/Loading.vue'
 import AnnouncementBanner from '@/components/AnnouncementBanner.vue'
 import PastAnnouncements from '@/components/PastAnnouncements.vue'
@@ -403,6 +401,12 @@ const fetchData = async () => {
   }
 }
 
+// The header's timed refresh reloads in place; only a manual refresh clears
+// first, so a wall never blanks every few minutes.
+const onRefreshSignal = (event) => {
+  if (event && event.detail && event.detail.auto) fetchData()
+  else refreshData()
+}
 const refreshData = () => {
   endpointStatuses.value = [];
   suiteStatuses.value = [];
@@ -490,7 +494,7 @@ watch(effectiveStatuses, (cur) => {
 onMounted(() => {
   fetchData()     // fast initial paint (and fallback if the live stream is unavailable)
   connectLive()   // live, synced updates
-  window.addEventListener('gatus:refresh', refreshData)
+  window.addEventListener('gatus:refresh', onRefreshSignal)
 })
 
 onUnmounted(() => {
@@ -498,6 +502,6 @@ onUnmounted(() => {
     eventSource.close()
     eventSource = null
   }
-  window.removeEventListener('gatus:refresh', refreshData)
+  window.removeEventListener('gatus:refresh', onRefreshSignal)
 })
 </script>

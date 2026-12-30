@@ -56,6 +56,8 @@ type fakeS1 struct {
 	activityRejectSince bool // 400 any activities call carrying createdAt__gt
 	summaryStatus       int
 	sitesStatus         int
+	vulnRows            []map[string]any
+	vulnStatus          int
 
 	hits    map[string]int
 	queries []string
@@ -67,6 +69,7 @@ var allowedParams = map[string]map[string]bool{
 		"mitigationStatuses", "ids"),
 	"/web/api/v2.1/activities": set("limit", "sortBy", "sortOrder", "createdAt__gt"),
 	"/web/api/v2.1/sites":      set("limit"),
+	vulnPath:                   set("limit", "cursor"),
 }
 
 func set(keys ...string) map[string]bool {
@@ -155,6 +158,22 @@ func (f *fakeS1) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			next = strconv.Itoa(end)
 		}
 		write(map[string]any{"data": data, "pagination": map[string]any{"nextCursor": next}})
+	case vulnPath:
+		if f.vulnStatus != 0 {
+			http.Error(w, `{"errors":[{"title":"nope"}]}`, f.vulnStatus)
+			return
+		}
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		offset, _ := strconv.Atoi(q.Get("cursor"))
+		end := offset + limit
+		if end > len(f.vulnRows) {
+			end = len(f.vulnRows)
+		}
+		var next any
+		if end < len(f.vulnRows) {
+			next = strconv.Itoa(end)
+		}
+		write(map[string]any{"data": f.vulnRows[offset:end], "pagination": map[string]any{"nextCursor": next}})
 	case "/web/api/v2.1/activities":
 		if f.activityStatus != 0 {
 			http.Error(w, `{"errors":[{"title":"nope"}]}`, f.activityStatus)
