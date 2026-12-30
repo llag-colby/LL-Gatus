@@ -23,7 +23,7 @@
            sized bars is what made the grid read as broken. -->
       <div ref="rowsEl" class="loc-rows" :class="{ 'loc-dense': displayRows.length > 4 }">
         <div v-for="(row, rowIdx) in displayRows" :key="row.key" class="loc-row flex items-center gap-2"
-          :class="{ 'opacity-50': row.paused, 'is-overall': row.isOverall }">
+          :class="{ 'opacity-50': row.paused, 'is-overall': row.isOverall, 'has-meta': hasMeta(row) }">
           <!-- Row label -->
           <div class="loc-rowlabel w-16 sm:w-[68px] shrink-0">
             <component
@@ -43,9 +43,9 @@
               {{ row.label }}
             </component>
             <!-- ISP + IP (shown only in fullscreen) -->
-            <div v-if="!row.isOverall && (row.isp || row.ip)" class="loc-meta leading-tight mt-0.5">
+            <div v-if="hasMeta(row)" class="loc-meta leading-tight mt-0.5">
               <div v-if="row.isp" class="truncate text-[11px] text-muted-foreground">{{ row.isp }}</div>
-              <div v-if="row.ip" class="truncate text-[11px] font-mono text-muted-foreground/70">{{ row.ip }}</div>
+              <div v-if="row.ip" class="loc-ip truncate text-[11px] font-mono text-muted-foreground/70">{{ row.ip }}</div>
             </div>
           </div>
 
@@ -607,11 +607,19 @@ const displayRows = computed(() =>
 
 const title = computed(() => cardTitleFor(props.name))
 
-// The dashboard sizes every card's status bars against the densest card on the
-// wall, so it has to know how many rows this one drew.
+// A row with an ISP / IP line under its label (shown on the wall) stacks three
+// lines of text in its label column, which does not fit in one row's height:
+// the IP line was being cut in half. Such a row gets META_ROW_WEIGHT row
+// heights (index.css .loc-row.has-meta) and is counted as that much here, so
+// the card sizes everything else around it instead of clipping it.
+const META_ROW_WEIGHT = 1.3
+const hasMeta = (row) => !row.isOverall && !!(row.isp || row.ip)
+
+// The dashboard sizes every card's rows from this count, so it has to know how
+// much height this card's rows need, in row units.
 watch(
-  () => displayRows.value.length,
-  (count) => emit('rowcount', { name: props.name, count }),
+  () => displayRows.value.reduce((n, row) => n + (hasMeta(row) ? META_ROW_WEIGHT : 1), 0),
+  (units) => emit('rowcount', { name: props.name, count: Math.round(units * 10) / 10 }),
   { immediate: true }
 )
 

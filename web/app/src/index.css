@@ -514,6 +514,18 @@
     max-height: var(--row-h);
     overflow: hidden;
 }
+/* A WAN row carries its ISP and IP under the label: three lines, which need
+   more than one row's height or the IP is cut in half. The card counts such a
+   row as 1.3 rows (META_ROW_WEIGHT in LocationCard.vue), so this is room it
+   has already been given, not room taken from the row below. */
+.fs-active .loc-row.has-meta {
+    max-height: calc(var(--row-h) * 1.3);
+}
+/* A full-length address (162.199.109.108) is just wider than the label column
+   in a monospace face; tightening the tracking fits it without shrinking it. */
+.fs-active .loc-meta .loc-ip {
+    letter-spacing: -0.06em;
+}
 /* px, not cqw, for the same getComputedStyle reason as above. Fullscreen cards
    are about the same width as grid cards, so the pill stays the same object;
    only its height follows the card. */
