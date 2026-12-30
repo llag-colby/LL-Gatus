@@ -1,89 +1,84 @@
 <template>
-  <div class="dashboard-container detail-page s1-view bg-background text-slate-900 dark:text-slate-100"
-    :class="wall ? 'wall h-screen overflow-hidden' : 'min-h-screen'">
-    <div class="mx-auto flex w-full max-w-[1900px] flex-col gap-3"
-      :class="wall ? 'h-full p-5 2xl:p-8' : 'p-4 lg:p-6'">
+  <div :class="[T.ground, 'font-[Roboto,\'Segoe_UI\',system-ui,sans-serif]', wall ? 'h-screen overflow-hidden' : 'min-h-screen']">
+    <div :class="['flex flex-col gap-4', wall ? 'h-full p-6' : 'px-6 pt-4 pb-8']">
 
-      <!-- Top bar. A div, not <header>: wall mode hides every header element. -->
+      <!-- Header. A div, not <header>: wall mode hides every header element. -->
       <div class="flex flex-none flex-wrap items-center gap-3">
-        <router-link v-if="!wall" to="/" aria-label="Back to dashboard"
-          class="grid h-9 w-9 place-items-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100">
-          <ArrowLeft class="h-5 w-5" />
+        <router-link v-if="!wall" to="/" :class="[T.iconBtn, T.focus]" aria-label="Back to dashboard" data-tooltip="Back to dashboard">
+          <ArrowLeft class="h-4 w-4" />
         </router-link>
-        <span class="h-8 w-8 flex-none bg-contain bg-center bg-no-repeat" :style="{ backgroundImage: `url(${s1Icon})` }"></span>
-        <div class="flex min-w-0 flex-col">
-          <span class="font-extrabold leading-tight tracking-tight" :class="wall ? 'text-2xl' : 'text-xl'">SentinelOne</span>
-          <span class="truncate font-mono text-xs text-slate-500 dark:text-slate-400">{{ subtitle }}</span>
+        <span class="h-7 w-7 flex-none bg-contain bg-center bg-no-repeat" :style="{ backgroundImage: `url(${s1Icon})` }" aria-hidden="true"></span>
+        <div class="min-w-0">
+          <h1 :class="[T.ink, wall ? 'text-[26px]' : 'text-[20px]', 'font-semibold leading-tight']">SentinelOne</h1>
+          <p :class="[T.ink3, 'truncate text-[12px]']">{{ subtitle }}</p>
         </div>
-
-        <div class="ml-auto flex items-center gap-3">
-          <span class="inline-flex items-center gap-2 rounded-full px-3 py-1 text-sm font-semibold ring-1 ring-inset"
-            :class="tone(feedState.tone).chip" :title="feedState.title">
-            <span class="h-2 w-2 rounded-full" :class="[tone(feedState.tone).fill, feedState.tone === 'ok' ? 's1-blink' : '']"></span>
-            {{ feedState.label }}
+        <div class="ml-auto flex items-center gap-2">
+          <span :class="[TONE[feedState.tone].soft, TONE[feedState.tone].text, 'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-medium', wall ? 'text-[15px]' : 'text-[12px]']"
+            :data-tooltip="feedState.title">
+            <span :class="[TONE[feedState.tone].fill, 'h-1.5 w-1.5 rounded-full']"></span>{{ feedState.label }}
           </span>
-          <span class="font-mono text-sm tabular-nums text-slate-500 dark:text-slate-400">{{ updatedLabel }}</span>
-          <span class="font-mono font-bold tabular-nums" :class="wall ? 'text-2xl' : 'text-lg'">{{ clockLabel }}</span>
-          <Button v-if="!wall" variant="ghost" size="icon" class="h-9 w-9" aria-label="Refresh" @click="fetchMetrics">
-            <RefreshCw class="h-5 w-5" :class="{ 'animate-spin': loading }" />
-          </Button>
+          <button v-if="!wall" type="button" :class="[T.iconBtn, T.focus]" aria-label="Refresh" data-tooltip="Refresh now" @click="fetchMetrics">
+            <RefreshCw class="h-4 w-4" :class="loading ? 'animate-spin' : ''" />
+          </button>
+          <a v-if="!wall && snap.baseUrl" :href="snap.baseUrl" target="_blank" rel="noopener" :class="[T.btn, T.focus]">
+            <ExternalLink class="h-4 w-4" />Console
+          </a>
         </div>
       </div>
 
-      <!-- Connection and freshness notices. The page keeps showing the last
-           good data under any of these; it just says how old it is. -->
-      <div v-if="loaded && !snap.configured" class="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-3 dark:border-slate-600 dark:bg-slate-900/60">
-        <p class="font-semibold">SentinelOne is not connected</p>
-        <p class="mt-1 text-sm text-slate-600 dark:text-slate-300">
-          Set <code class="rounded bg-slate-100 px-1 font-mono dark:bg-slate-800">S1_BASE_URL</code> and
-          <code class="rounded bg-slate-100 px-1 font-mono dark:bg-slate-800">S1_API_TOKEN</code> in <code class="rounded bg-slate-100 px-1 font-mono dark:bg-slate-800">.env</code>.
-        </p>
+      <!-- Not connected -->
+      <div v-if="loaded && !snap.configured" :class="[T.surface, 'flex flex-col items-center gap-2 px-6 py-14 text-center']">
+        <ShieldOff :class="[T.ink3, 'h-7 w-7']" />
+        <p :class="[T.ink, 'text-[14px] font-semibold']">SentinelOne is not connected</p>
+        <p :class="[T.ink3, 'text-[12px]']">Set S1_BASE_URL and S1_API_TOKEN on the server.</p>
       </div>
-      <div v-else-if="!ready" class="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-300">
-        Connecting to {{ snap.console || 'SentinelOne' }}. The first figures usually arrive within a few seconds.
-      </div>
+
       <template v-else>
-        <div v-if="!snap.ok" class="flex-none rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 dark:border-rose-800 dark:bg-rose-900/30">
-          <p class="flex items-center gap-2 font-semibold text-rose-700 dark:text-rose-300">
-            <AlertTriangle class="h-4 w-4" /> Cannot read SentinelOne right now. Showing data from {{ dataAgeLabel }}.
-          </p>
-          <pre class="mt-1 whitespace-pre-wrap break-words font-mono text-xs text-rose-700 dark:text-rose-300">{{ snap.error }}</pre>
+        <!-- Console unreachable: said where the content is, with the age of what is shown. -->
+        <div v-if="ready && !snap.ok" :class="[TONE.err.soft, 'flex flex-none items-center gap-3 rounded-[14px] px-4 py-2.5']">
+          <AlertTriangle :class="[TONE.err.text, 'h-4 w-4 flex-none']" />
+          <span :class="[TONE.err.text, 'text-[13px] font-medium']">Can't reach SentinelOne. Showing data from {{ dataAgeLabel }}.</span>
+          <span :class="[T.ink3, 'min-w-0 flex-1 truncate text-[12px]']" :data-tooltip="snap.error">{{ snap.error }}</span>
+          <button v-if="!wall" type="button" :class="[T.btn, T.focus]" @click="fetchMetrics">Try again</button>
         </div>
-        <div v-else-if="stale" class="flex-none rounded-xl border border-rose-300 bg-rose-50 px-4 py-2 text-sm font-semibold text-rose-700 dark:border-rose-800 dark:bg-rose-900/30 dark:text-rose-300">
-          The last update was {{ dataAgeLabel }}. The page is reconnecting and will reload itself if the feed does not come back.
+
+        <!-- Stats: one strip, hairline dividers. -->
+        <div v-if="ready" :class="[T.surface, 'grid flex-none grid-cols-2 overflow-hidden md:grid-cols-3 xl:grid-cols-5']">
+          <component :is="s.filter && !wall ? 'button' : 'div'" v-for="(s, i) in stats" :key="s.id"
+            type="button" @click="s.filter && !wall && setFilter(filter === s.filter ? 'all' : s.filter)"
+            :data-tooltip="s.tip || null"
+            :class="['flex min-w-0 flex-col items-start px-4 py-3 text-left', T.focus,
+              i > 0 ? ['border-l', T.line] : '',
+              s.filter && !wall ? T.hover : '',
+              filter === s.filter && !wall ? 'bg-[#f3f7ff] dark:bg-[#1c2f53]/50' : '']">
+            <span :class="[T.ink2, wall ? 'text-[15px]' : 'text-[12px]']">{{ s.label }}</span>
+            <span :class="[s.tone ? TONE[s.tone].text : T.ink, wall ? 'text-[40px]' : 'text-[22px]', 'font-semibold leading-tight tabular-nums']">{{ s.value }}</span>
+            <div v-if="s.split" :class="[T.track, 'my-1 flex h-1.5 w-full max-w-[12rem] overflow-hidden rounded-full']">
+              <div v-for="seg in s.split" :key="seg.label" :class="TONE[seg.tone].fill" :style="{ width: seg.pct + '%' }"></div>
+            </div>
+            <span :class="[T.ink3, wall ? 'text-[14px]' : 'text-[12px]', 'max-w-full truncate']">{{ s.sub }}</span>
+          </component>
         </div>
-        <div v-if="slowError && !wall" class="flex-none rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-300">
-          The background refresh (estate charts, licences, trend, full queue) failed; live figures are unaffected.
-          <span class="font-mono text-xs text-slate-500 dark:text-slate-400">{{ slowError }}</span>
+        <div v-else :class="[T.surface, 'grid h-[92px] flex-none grid-cols-5 gap-4 p-4']" aria-label="Loading">
+          <div v-for="n in 5" :key="n" :class="[T.track, 'animate-pulse rounded-lg']"></div>
         </div>
-      </template>
 
-      <template v-if="ready">
-        <S1ActionTiles class="flex-none" :queue="queue" :agents="agents" :threats="threats"
-          :new-count="newCount" :new-window-min="Math.round(newWindowMs / 60000)"
-          :active="filter" :wall="wall" @filter="setFilter" />
-
-        <S1QueueSplit class="flex-none" :queue="queue" :wall="wall" />
-
-        <div class="grid gap-3 lg:grid-cols-[minmax(0,1.75fr)_minmax(22rem,1fr)]"
-          :class="wall ? 'min-h-0 flex-1' : 'lg:h-[46rem]'">
-          <S1ThreatList :class="wall ? '' : 'h-[36rem] lg:h-auto'"
-            :threats="open" :now="now" :new-window-ms="newWindowMs" :filter="filter"
-            :truncated="!!snap.openTruncated" :base-url="snap.baseUrl || ''" :wall="wall"
-            @update:filter="setFilter" @select="openThreat = $event" />
-          <div class="flex min-h-0 min-w-0 flex-col gap-3">
-            <S1ActivityFeed class="flex-1" :class="wall ? '' : 'h-[28rem] lg:h-auto'"
-              :feed="snap.activity || {}" :now="now" :wall="wall" @select="openFromActivity" />
-            <S1FleetCard class="flex-none" :agents="agents" :threats="threats" :trend="snap.trend || []" :wall="wall" />
+        <!-- Work area -->
+        <div :class="['grid gap-4 xl:grid-cols-[minmax(0,1fr)_400px]', wall ? 'min-h-0 flex-1' : 'xl:h-[calc(100vh-15rem)] xl:min-h-[34rem]']">
+          <S1Machines :class="wall || isXl ? 'min-h-0' : 'h-[32rem]'" :machines="machines" :active="filter" :now="now" :wall="wall"
+            @filter="setFilter" @open="m => openMachineName = m.name" />
+          <div class="flex min-h-0 min-w-0 flex-col gap-4">
+            <S1Activity :class="wall || isXl ? 'min-h-0 flex-1' : 'h-[24rem]'" :feed="snap.activity || {}" :now="now" :wall="wall"
+              @open="openFromActivity" />
+            <S1Fleet :agents="agents" :trend="snap.trend || []" :wall="wall" />
           </div>
         </div>
-
-        <S1EstatePanel v-if="!wall" class="mt-3" :snap="snap" :dark="dark" :now="now" />
       </template>
     </div>
 
-    <S1ThreatDrawer :threat="openThreat" :base-url="snap.baseUrl || ''" :now="now"
-      :new-window-ms="newWindowMs" @close="openThreat = null" />
+    <div v-if="openMachine" class="fixed inset-0 z-30" aria-hidden="true" @click="openMachineName = ''"></div>
+    <S1MachinePanel v-if="openMachine" :machine="openMachine" :base-url="snap.baseUrl || ''" :now="now"
+      @close="openMachineName = ''" />
 
     <Settings v-if="!wall" @refreshData="fetchMetrics" />
   </div>
@@ -91,17 +86,13 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
-import { ArrowLeft, RefreshCw, AlertTriangle } from 'lucide-vue-next'
-import { Button } from '@/components/ui/button'
+import { ArrowLeft, RefreshCw, AlertTriangle, ExternalLink, ShieldOff } from 'lucide-vue-next'
 import Settings from '@/components/Settings.vue'
-import S1ActionTiles from '@/components/s1/S1ActionTiles.vue'
-import S1QueueSplit from '@/components/s1/S1QueueSplit.vue'
-import S1ThreatList from '@/components/s1/S1ThreatList.vue'
-import S1ActivityFeed from '@/components/s1/S1ActivityFeed.vue'
-import S1FleetCard from '@/components/s1/S1FleetCard.vue'
-import S1ThreatDrawer from '@/components/s1/S1ThreatDrawer.vue'
-import S1EstatePanel from '@/components/s1/S1EstatePanel.vue'
-import { tone, fmt, elapsed, isNew } from '@/components/s1/s1'
+import S1Machines from '@/components/s1/S1Machines.vue'
+import S1Activity from '@/components/s1/S1Activity.vue'
+import S1Fleet from '@/components/s1/S1Fleet.vue'
+import S1MachinePanel from '@/components/s1/S1MachinePanel.vue'
+import { T, TONE, fmt, isNew, machinesFrom } from '@/components/s1/s1'
 import { isFullscreen, now as serverNow } from '@/store'
 import s1Icon from '@/assets/sentinelone.png'
 
@@ -110,10 +101,14 @@ const loaded = ref(false)
 const loading = ref(false)
 const live = ref(false)
 const lastFrame = ref(0)
-const openThreat = ref(null)
+const openMachineName = ref('')
 
-const dark = ref(document.documentElement.classList.contains('dark'))
-let themeObserver = null
+// The work area holds its own height only at xl, where the two columns sit
+// side by side; below that, each section takes a fixed height and the page
+// scrolls.
+const isXl = ref(typeof window !== 'undefined' && window.matchMedia('(min-width: 1280px)').matches)
+let xlQuery = null
+const onXl = (e) => { isXl.value = e.matches }
 
 const wall = computed(() => isFullscreen.value)
 const now = computed(() => serverNow.value)
@@ -124,9 +119,35 @@ const queue = computed(() => snap.value.queue || {})
 const open = computed(() => snap.value.open || [])
 const newWindowMs = computed(() => (snap.value.newWindowSeconds || 600) * 1000)
 const newCount = computed(() => open.value.filter(th => isNew(th, now.value, newWindowMs.value)).length)
-const slowError = computed(() => {
-  const s = snap.value.tiers && snap.value.tiers.slow
-  return s && s.updatedAt && !s.ok ? s.error : ''
+const machines = computed(() => machinesFrom(open.value, now.value, newWindowMs.value))
+const openMachine = computed(() => machines.value.find(m => m.name === openMachineName.value) || null)
+
+// --- stats --------------------------------------------------------------------
+const stats = computed(() => {
+  const q = queue.value
+  const th = threats.value
+  const infected = (q.infectedEndpoints && q.infectedEndpoints.length) || agents.value.infected || 0
+  const unresolved = th.notResolved || q.consoleUnresolved || q.held || 0
+  const parts = [
+    { label: 'not stopped', n: q.notMitigated || 0, tone: 'err' },
+    { label: 'in progress', n: q.inProgress || 0, tone: 'blue' },
+    { label: 'contained', n: q.mitigated || 0, tone: 'ok' },
+    { label: 'benign', n: q.writtenOff || 0, tone: 'muted' },
+  ]
+  const held = parts.reduce((n, x) => n + x.n, 0) || 1
+  return [
+    { id: 'action', filter: 'action', label: 'Needs action', value: fmt(q.needsAction),
+      tone: q.needsAction ? 'err' : 'ok', sub: q.needsAction ? 'Not stopped yet' : 'All clear' },
+    { id: 'failed', filter: 'failed', label: 'Failed actions', value: fmt(q.failedMitigation),
+      tone: q.failedMitigation ? 'err' : '', sub: q.failedMitigation ? 'Kill or quarantine failed' : 'None' },
+    { id: 'infected', filter: 'infected', label: 'Infected', value: fmt(infected),
+      tone: infected ? 'err' : '', sub: infected ? (q.infectedEndpoints || []).slice(0, 2).join(', ') || 'machines' : 'None' },
+    { id: 'new', filter: 'new', label: 'New today', value: fmt(th.newToday),
+      tone: newCount.value ? 'blue' : '', sub: `${fmt(th.newThisWeek)} this week` },
+    { id: 'open', label: 'Unresolved', value: fmt(unresolved), sub: `${fmt(q.awaitingClose)} only need closing`,
+      split: parts.filter(x => x.n).map(x => ({ ...x, pct: (x.n / held) * 100 })),
+      tip: parts.map(x => `${x.n} ${x.label}`).join(', ') + '. SentinelOne keeps a threat open until someone closes it, even after it is stopped.' },
+  ]
 })
 
 // --- list filter, shared by the tiles and the list ------------------------
@@ -150,25 +171,25 @@ const dataAt = computed(() => {
   const ms = iso ? new Date(iso).getTime() : 0
   return Number.isFinite(ms) ? ms : 0
 })
-const dataAgeLabel = computed(() => (dataAt.value ? `${elapsed(dataAt.value, now.value)} ago` : 'never'))
+const dataAgeLabel = computed(() => {
+  if (!dataAt.value) return 'never'
+  const s = Math.max(0, Math.round((now.value - dataAt.value) / 1000))
+  return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)}m ago` : `${Math.floor(s / 3600)}h ago`
+})
 const stale = computed(() => ready.value && dataAt.value > 0 && now.value - dataAt.value > staleAfterMs.value)
 
 const feedState = computed(() => {
-  if (!loaded.value) return { label: 'Connecting', tone: 'muted', title: 'Waiting for the first update' }
-  if (ready.value && !snap.value.ok) return { label: 'Console unreachable', tone: 'crit', title: snap.value.error || '' }
-  if (stale.value) return { label: 'Stale', tone: 'crit', title: 'No fresh data from the server' }
-  if (!live.value) return { label: 'Polling', tone: 'warn', title: 'Live stream down; polling every 15s' }
-  return { label: 'Live', tone: 'ok', title: `Streaming; SentinelOne is read every ${fastEverySec.value}s` }
+  if (!loaded.value || (snap.value.configured && !ready.value)) return { label: 'Connecting', tone: 'muted', title: 'Waiting for the first read' }
+  if (ready.value && !snap.value.ok) return { label: 'Unreachable', tone: 'err', title: snap.value.error || '' }
+  if (stale.value) return { label: 'Stale', tone: 'err', title: `No fresh data since ${dataAgeLabel.value}` }
+  if (!live.value) return { label: 'Polling', tone: 'warn', title: 'Live stream down, polling every 15s' }
+  return { label: 'Live', tone: 'ok', title: `Read every ${fastEverySec.value}s` }
 })
-const updatedLabel = computed(() => (dataAt.value ? `updated ${dataAgeLabel.value}` : 'waiting'))
-const clockLabel = computed(() => new Date(now.value)
-  .toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }))
 const subtitle = computed(() => {
   const parts = []
   if (snap.value.console) parts.push(snap.value.console)
-  if (agents.value.total) parts.push(`${fmt(agents.value.total)} endpoints`)
-  parts.push(`read every ${fastEverySec.value}s`)
-  return parts.join('  /  ')
+  parts.push(dataAt.value ? `updated ${dataAgeLabel.value}` : 'waiting for data')
+  return parts.join(' · ')
 })
 
 // A new threat puts a count in the tab title, so it shows even when the page
@@ -181,9 +202,11 @@ watch(newCount, (n) => {
 const openFromActivity = (a) => {
   if (!a || !a.threatId) return
   const row = open.value.find(th => th.id === a.threatId)
-  openThreat.value = row || { id: a.threatId, name: a.primary || 'Threat', stub: true }
+  if (row) { openMachineName.value = row.endpoint || 'Unknown machine'; return }
+  // Already closed, so not in the open queue: the console has it.
+  if (snap.value.baseUrl) window.open(`${snap.value.baseUrl}/incidents/threats/${encodeURIComponent(a.threatId)}/overview`, '_blank', 'noopener')
 }
-const onKey = (e) => { if (e.key === 'Escape' && openThreat.value) openThreat.value = null }
+const onKey = (e) => { if (e.key === 'Escape' && openMachineName.value) openMachineName.value = '' }
 
 // --- data -------------------------------------------------------------------
 const accept = (body) => {
@@ -191,11 +214,6 @@ const accept = (body) => {
   snap.value = body
   loaded.value = true
   lastFrame.value = Date.now()
-  // Keep an open drawer pointed at the live row, so its state updates.
-  if (openThreat.value && !openThreat.value.stub) {
-    const row = (body.open || []).find(th => th.id === openThreat.value.id)
-    if (row) openThreat.value = row
-  }
 }
 
 const fetchMetrics = async () => {
@@ -252,10 +270,8 @@ onMounted(() => {
   fetchMetrics()
   connectLive()
   window.addEventListener('keydown', onKey)
-  themeObserver = new MutationObserver(() => {
-    dark.value = document.documentElement.classList.contains('dark')
-  })
-  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
+  xlQuery = window.matchMedia('(min-width: 1280px)')
+  xlQuery.addEventListener('change', onXl)
   watchdog = setInterval(() => {
     if (!live.value) { fetchMetrics(); return }
     // An open but silent socket is dead: the server pushes every fast tick.
@@ -266,7 +282,7 @@ onMounted(() => {
   }, 15000)
 })
 onUnmounted(() => {
-  if (themeObserver) themeObserver.disconnect()
+  if (xlQuery) xlQuery.removeEventListener('change', onXl)
   closeLive()
   clearTimeout(reconnect)
   if (watchdog) clearInterval(watchdog)
@@ -276,9 +292,7 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.s1-blink { animation: s1-blink 2.4s ease-in-out infinite; }
-@keyframes s1-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
 @media (prefers-reduced-motion: reduce) {
-  .s1-blink, .animate-spin { animation: none; }
+  .animate-spin, .animate-pulse { animation: none; }
 }
 </style>
