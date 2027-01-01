@@ -225,6 +225,10 @@ func (a *API) createRouter(cfg *config.Config) *fiber.App {
 	apiV1Router.Get("/v1/jira/metrics", GetJiraMetrics)
 	// Jira ticket drill-down: fetches one issue's detail on demand.
 	apiV1Router.Get("/v1/jira/issue/:key", GetJiraIssue)
+	// Live status stream (SSE) — a single broadcaster pushes the same snapshot
+	// to every connected client so all screens stay in sync without refreshing.
+	// It has to stay above the static filesystem at the bottom: see the note there.
+	apiV1Router.Get("/v1/live", liveHub().Handler)
 	// Jira live stream (SSE): pushes a fresh snapshot on every poll.
 	apiV1Router.Get("/v1/jira/live", JiraLive)
 	// Jira Kanban: the agile boards themselves (columns, WIP limits, cards).
@@ -271,9 +275,12 @@ func (a *API) createRouter(cfg *config.Config) *fiber.App {
 	}))
 	// These used to sit behind the site-wide security middleware, which is why
 	// they are registered down here rather than with the rest of the v1 table.
-	// Nothing depends on that position now — the static filesystem above calls
-	// Next() on a miss — so they are open like everything else, and moving them
-	// up would be a safe tidy-up rather than a behaviour change.
+	//
+	// The static filesystem above sets the status to 404 BEFORE it calls Next()
+	// on a miss, so a handler down here answers 404 with a good body unless it
+	// sets its own status. These all do. The live stream did not, and browsers
+	// refuse an event stream that is not a 200, so no page ever got an update.
+	// Register new routes above the filesystem, not here.
 	apiV1Router.Get("/v1/endpoints/statuses", EndpointStatuses(cfg))
 	apiV1Router.Get("/v1/endpoints/:key/statuses", EndpointStatus(cfg))
 	// Force ping: runs one out-of-band check now instead of waiting out the
@@ -281,9 +288,6 @@ func (a *API) createRouter(cfg *config.Config) *fiber.App {
 	apiV1Router.Post("/v1/endpoints/:key/check", ForceEndpointCheck(cfg))
 	apiV1Router.Get("/v1/suites/statuses", SuiteStatuses(cfg))
 	apiV1Router.Get("/v1/suites/:key/statuses", SuiteStatus(cfg))
-	// Live status stream (SSE) — a single broadcaster pushes the same snapshot
-	// to every connected client so all screens stay in sync without refreshing.
-	apiV1Router.Get("/v1/live", newSSEHub().Handler)
 	// LL-Telemetry is disabled: the console and its proxy are no longer routed,
 	// so /api/v1/telemetry/* is a 404. api/telemetry.go and its vendored console
 	// asset stay in the tree (that file's init() prepares the embedded HTML and

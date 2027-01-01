@@ -1,10 +1,8 @@
 package api
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
-	"fmt"
 	"time"
 
 	"github.com/TwiN/gatus/v5/sentinelone"
@@ -37,40 +35,7 @@ func GetS1Threat(c *fiber.Ctx) error {
 // dashboard updates the moment a poll completes rather than waiting on its own
 // timer.
 func S1Live(c *fiber.Ctx) error {
-	c.Set("Content-Type", "text/event-stream")
-	c.Set("Cache-Control", "no-cache")
-	c.Set("Connection", "keep-alive")
-	c.Set("X-Accel-Buffering", "no")
 	ch := sentinelone.Subscribe()
 	initial, _ := json.Marshal(sentinelone.GetSnapshot())
-	c.Context().SetBodyStreamWriter(func(w *bufio.Writer) {
-		defer sentinelone.Unsubscribe(ch)
-		writeEvent := func(payload []byte) bool {
-			if _, err := fmt.Fprintf(w, "data: %s\n\n", payload); err != nil {
-				return false
-			}
-			return w.Flush() == nil
-		}
-		if initial != nil && !writeEvent(initial) {
-			return
-		}
-		heartbeat := time.NewTicker(20 * time.Second)
-		defer heartbeat.Stop()
-		for {
-			select {
-			case msg, ok := <-ch:
-				if !ok || !writeEvent(msg) {
-					return
-				}
-			case <-heartbeat.C:
-				if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
-					return
-				}
-				if w.Flush() != nil {
-					return
-				}
-			}
-		}
-	})
-	return nil
+	return streamEvents(c, initial, ch, func() { sentinelone.Unsubscribe(ch) })
 }

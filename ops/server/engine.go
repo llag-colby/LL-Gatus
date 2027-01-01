@@ -357,9 +357,9 @@ func shortError(err error) string {
 
 // follow keeps one server-sent-event stream open, reconnecting forever.
 //
-// It reads the body whatever the status code says: the current dashboard sends
-// /api/v1/live with a 404 status and a perfectly good event stream, because its
-// static file handler marks the response before the route runs.
+// It reads the body whatever the status code says: builds of the current
+// dashboard before January 2027 send /api/v1/live with a 404 status and a
+// perfectly good event stream.
 func (e *Engine) follow(ctx context.Context, path string, handle func([]byte)) {
 	wait := time.Second
 	for ctx.Err() == nil {

@@ -89,6 +89,12 @@ Use `alerting/provider/slack/` as the reference implementation. Every new provid
   token inside their handlers
 - Static routes must still be registered **before** `:key` wildcards that would
   otherwise swallow them (e.g. `/v1/phones/sweep-pending` before `/v1/phones/:key`)
+- Register new routes **above** the static filesystem. On a miss it sets the
+  status to 404 and then calls the next handler, so a route below it answers 404
+  with a good body unless it sets its own status
+- Event streams go through `streamEvents` in `api/sse.go`. It gives every event
+  its own write deadline (the server's 15s one cuts a stream off) and ends the
+  stream on shutdown (a config reload waits for every open response)
 
 ## Ping targets edited from the dashboard
 

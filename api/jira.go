@@ -1,10 +1,8 @@
 package api
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
-	"fmt"
 	"strconv"
 	"time"
 
@@ -86,42 +84,9 @@ func JiraBoardLive(c *fiber.Ctx) error {
 	if err != nil || id <= 0 {
 		return c.Status(400).JSON(fiber.Map{"error": "board id must be a positive integer"})
 	}
-	c.Set("Content-Type", "text/event-stream")
-	c.Set("Cache-Control", "no-cache")
-	c.Set("Connection", "keep-alive")
-	c.Set("X-Accel-Buffering", "no")
 	ch := jira.SubscribeBoard(id)
 	initial, _ := json.Marshal(jira.CachedBoard(id))
-	c.Context().SetBodyStreamWriter(func(w *bufio.Writer) {
-		defer jira.UnsubscribeBoard(id, ch)
-		writeEvent := func(payload []byte) bool {
-			if _, err := fmt.Fprintf(w, "data: %s\n\n", payload); err != nil {
-				return false
-			}
-			return w.Flush() == nil
-		}
-		if initial != nil && !writeEvent(initial) {
-			return
-		}
-		heartbeat := time.NewTicker(20 * time.Second)
-		defer heartbeat.Stop()
-		for {
-			select {
-			case msg, ok := <-ch:
-				if !ok || !writeEvent(msg) {
-					return
-				}
-			case <-heartbeat.C:
-				if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
-					return
-				}
-				if w.Flush() != nil {
-					return
-				}
-			}
-		}
-	})
-	return nil
+	return streamEvents(c, initial, ch, func() { jira.UnsubscribeBoard(id, ch) })
 }
 
 // JiraLive streams Jira snapshots to the browser over SSE. The poller pushes a
@@ -129,40 +94,7 @@ func JiraBoardLive(c *fiber.Ctx) error {
 // completes (new tickets, status/comment changes, SLA movement) rather than
 // waiting on their own timer.
 func JiraLive(c *fiber.Ctx) error {
-	c.Set("Content-Type", "text/event-stream")
-	c.Set("Cache-Control", "no-cache")
-	c.Set("Connection", "keep-alive")
-	c.Set("X-Accel-Buffering", "no")
 	ch := jira.Subscribe()
 	initial, _ := json.Marshal(jira.GetSnapshot())
-	c.Context().SetBodyStreamWriter(func(w *bufio.Writer) {
-		defer jira.Unsubscribe(ch)
-		writeEvent := func(payload []byte) bool {
-			if _, err := fmt.Fprintf(w, "data: %s\n\n", payload); err != nil {
-				return false
-			}
-			return w.Flush() == nil
-		}
-		if initial != nil && !writeEvent(initial) {
-			return
-		}
-		heartbeat := time.NewTicker(20 * time.Second)
-		defer heartbeat.Stop()
-		for {
-			select {
-			case msg, ok := <-ch:
-				if !ok || !writeEvent(msg) {
-					return
-				}
-			case <-heartbeat.C:
-				if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
-					return
-				}
-				if w.Flush() != nil {
-					return
-				}
-			}
-		}
-	})
-	return nil
+	return streamEvents(c, initial, ch, func() { jira.Unsubscribe(ch) })
 }

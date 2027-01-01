@@ -23,6 +23,8 @@ const (
 	sseResultsPerPage = 50
 	// Heartbeat keeps the connection alive and lets us detect disconnects.
 	sseHeartbeatInterval = 20 * time.Second
+	// How long one event may take to reach a client before it is given up on.
+	sseWriteTimeout = 15 * time.Second
 )
 
 // liveSnapshot is the payload pushed to every client. Same shape the REST
@@ -101,24 +103,40 @@ func (h *sseHub) unregister(ch chan []byte) {
 	h.mu.Unlock()
 }
 
+// liveHub is the one broadcaster of the process. The router is rebuilt on every
+// config reload, and a hub per router left its loop running each time.
+var liveHub = sync.OnceValue(newSSEHub)
+
 // Handler streams live status snapshots to the client over SSE.
 func (h *sseHub) Handler(c *fiber.Ctx) error {
+	ch := make(chan []byte, 8)
+	// The current snapshot goes first, so a new screen is instantly in sync.
+	latest := h.register(ch)
+	return streamEvents(c, latest, ch, func() { h.unregister(ch) })
+}
+
+// streamEvents sends first, if there is one, and then everything that arrives on
+// ch, until the browser leaves or the server stops. leave runs when it is over.
+func streamEvents(c *fiber.Ctx, first []byte, ch <-chan []byte, leave func()) error {
 	c.Set("Content-Type", "text/event-stream")
 	c.Set("Cache-Control", "no-cache")
 	c.Set("Connection", "keep-alive")
 	c.Set("X-Accel-Buffering", "no")
-	ch := make(chan []byte, 8)
-	latest := h.register(ch)
+	// Taken now: c is reused for other requests once this handler returns.
+	conn, stopping := c.Context().Conn(), c.Context().Done()
 	c.Context().SetBodyStreamWriter(func(w *bufio.Writer) {
-		defer h.unregister(ch)
-		writeEvent := func(payload []byte) bool {
-			if _, err := fmt.Fprintf(w, "data: %s\n\n", payload); err != nil {
+		defer leave()
+		write := func(format string, args ...any) bool {
+			// The server's write timeout covers a whole response, and this one
+			// has no end: without a fresh deadline per event, every stream was
+			// cut off at the first event after 15 seconds.
+			_ = conn.SetWriteDeadline(time.Now().Add(sseWriteTimeout))
+			if _, err := fmt.Fprintf(w, format, args...); err != nil {
 				return false
 			}
 			return w.Flush() == nil
 		}
-		// Send the current snapshot immediately so a new screen is instantly in sync.
-		if latest != nil && !writeEvent(latest) {
+		if first != nil && !write("data: %s\n\n", first) {
 			return
 		}
 		heartbeat := time.NewTicker(sseHeartbeatInterval)
@@ -126,16 +144,17 @@ func (h *sseHub) Handler(c *fiber.Ctx) error {
 		for {
 			select {
 			case msg, ok := <-ch:
-				if !ok || !writeEvent(msg) {
+				if !ok || !write("data: %s\n\n", msg) {
 					return
 				}
 			case <-heartbeat.C:
-				if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+				if !write(": ping\n\n") {
 					return
 				}
-				if w.Flush() != nil {
-					return
-				}
+			case <-stopping:
+				// A shutdown waits for every open response. Ending this one is
+				// what lets a config reload finish; the browser reconnects.
+				return
 			}
 		}
 	})
