@@ -1,0 +1,8 @@
+# Built inside Docker; only the placeholder page is committed, so that
+# `go build` works before the pages have been built.
+web/node_modules/
+server/dist/*
+!server/dist/index.html
+server/opsd
+# Yours, if you need it. It survives update.sh.
+config/sites.json

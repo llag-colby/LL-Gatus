@@ -1,0 +1,6 @@
+{
+  "machines": {
+    "ABC": "Name of the site, as it is in config.yaml",
+    "XYZ": "Another site"
+  }
+}

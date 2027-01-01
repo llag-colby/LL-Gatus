@@ -1,0 +1,21 @@
+/* The inside of the side panel. */
+.ph { padding: 14px 52px 12px 16px; border-bottom: 1px solid var(--line); }
+.ph h2 { font-size: 15px; line-height: 20px; font-weight: 600; overflow-wrap: anywhere; }
+.ph p { color: var(--ink-3); font-size: 12px; margin-top: 2px; }
+.ph .pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.pb { padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.pb:last-child { border-bottom: 0; }
+.pb h3 { font-size: 13px; font-weight: 600; margin-bottom: 6px; display: flex; align-items: baseline; gap: 8px; }
+.pb h3 span { margin-left: auto; font-weight: 400; font-size: 12px; color: var(--ink-3); }
+.facts-list { display: grid; grid-template-columns: 108px minmax(0, 1fr); gap: 5px 8px; }
+.facts-list dt { color: var(--ink-3); font-size: 12px; line-height: 19px; }
+.facts-list dd { overflow-wrap: anywhere; line-height: 19px; }
+.rows > * { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 3px 8px; margin: 0 -8px; border-radius: 8px; width: calc(100% + 16px); }
+.rows > a:hover, .rows > button:hover { background: var(--panel-3); }
+.rows .end { margin-left: auto; color: var(--ink-3); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.todo { padding: 10px 12px; border-radius: 10px; line-height: 18px; }
+.todo.err { background: var(--err-soft); }
+.todo.warn { background: var(--warn-soft); }
+.todo.ok { background: var(--ok-soft); }
+.todo.plain { background: var(--info-soft); }
+.todo b { display: block; font-weight: 600; }

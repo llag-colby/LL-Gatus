@@ -1,0 +1,41 @@
+# Long-Lewis Ops, beside the current dashboard.
+#
+# Start it with ./up.sh, which finds the current dashboard's network and fills
+# in GATUS_NETWORK. It is a compose project of its own: updating, stopping or
+# removing this one never touches the other, and the other way around.
+name: ll-ops
+
+services:
+  ops:
+    build:
+      context: .
+      args:
+        VERSION: ${OPS_VERSION:-dev}
+    image: ll-ops:local
+    container_name: ll-ops
+    restart: always
+    ports:
+      - "${OPS_PORT:-8090}:8090"
+    networks:
+      - gatus
+    environment:
+      - TZ=America/Chicago
+      - ENGINE_URL=http://gatus:8080
+      # Two values from the shared .env, and only these two. Never env_file:
+      # that would hand this container every other password in the file.
+      - S1_BASE_URL=${S1_BASE_URL:-}
+      - S1_API_TOKEN=${S1_API_TOKEN:-}
+      # Groups to leave out, separated by commas. "none" shows everything.
+      - OPS_HIDE=${OPS_HIDE:-Hypervisors}
+    volumes:
+      # Optional sites.json, for computers whose store cannot be worked out.
+      - ./config:/config:ro
+    # It only reads, so it gets nothing it could write with.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+networks:
+  gatus:
+    external: true
+    name: ${GATUS_NETWORK:?start this with ./up.sh}
