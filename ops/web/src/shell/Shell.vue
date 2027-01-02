@@ -5,6 +5,7 @@ import {
   PhArrowSquareOut, PhBuildings, PhChartBar, PhHardDrives, PhHeadset, PhMagnifyingGlass, PhMoon, PhPulse, PhShieldCheck, PhSidebarSimple, PhSun, PhTelevision, PhWarningCircle,
 } from '@phosphor-icons/vue'
 import { connection, heardAt, now, state } from '../lib/live'
+import { oldUrl } from '../lib/boxes'
 import { setTheme, theme } from '../lib/theme'
 import { ago } from '../lib/format'
 import { usePanel } from '../lib/panel'
@@ -44,7 +45,6 @@ const status = computed(() => ({
   behind: { tone: 'warn', text: 'Reconnecting' },
   down: { tone: 'err', text: 'Checks not arriving' },
 })[connection.value])
-const old = computed(() => state.value?.engine.url || `http://${location.hostname}:8080`)
 
 function keys(e: KeyboardEvent) {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); searching.value = !searching.value }
@@ -79,7 +79,7 @@ watch(() => route.path, () => { searching.value = false; main.value?.scrollTo(0,
       </RouterLink>
       <div class="foot">
         <RouterLink v-note="small ? 'TV wall' : ''" to="/wall"><PhTelevision :size="18" /><span class="text">TV wall</span></RouterLink>
-        <a v-note="small ? 'Current dashboard' : 'Change ping targets and limits here'" :href="old" target="_blank" rel="noopener"><PhArrowSquareOut :size="18" /><span class="text">Current dashboard</span></a>
+        <a v-note="small ? 'Current dashboard' : 'Change ping targets and limits here'" :href="oldUrl()"><PhArrowSquareOut :size="18" /><span class="text">Current dashboard</span></a>
         <button :aria-label="small ? 'Show names' : 'Icons only'" @click="small = !small"><PhSidebarSimple :size="18" /><span class="text">Icons only</span></button>
       </div>
     </nav>

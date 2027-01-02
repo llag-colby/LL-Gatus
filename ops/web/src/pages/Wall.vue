@@ -69,6 +69,7 @@ const silent = computed(() => (screen.value === 'security' ? securitySilence(sta
 const title = computed(() => {
   const s = state.value
   if (!s) return 'Connecting'
+  if (!s.sites.length && screen.value === 'overview') return 'Reading the checks'
   if (silent.value) return screen.value === 'desk' ? 'Service desk' : 'Security'
   if (screen.value === 'security') {
     const n = s.security.act.filter((a) => a.state !== 'working').length
@@ -80,17 +81,17 @@ const title = computed(() => {
 })
 const tone = computed(() => {
   const s = state.value
-  if (!s || silent.value) return 'info'
+  if (!s || silent.value || (!s.sites.length && screen.value === 'overview')) return 'none'
   const bad = screen.value === 'security' ? s.security.act.some((a) => a.state !== 'working') : screen.value === 'desk' ? false : s.issues.some((i) => i.severity === 'crit')
   const look = screen.value === 'security' ? s.security.act.length : screen.value === 'desk' ? s.desk.breached : s.issues.length
-  return bad ? 'err' : look ? 'warn' : 'ok'
+  return bad ? 'down' : look ? 'warn' : 'ok'
 })
 </script>
 
 <template>
   <div class="wall" :style="{ fontSize: `${em}px` }" :class="{ awake }">
     <header>
-      <h1><i class="dot" :class="tone" />{{ title }}</h1>
+      <h1 class="fill" :class="tone">{{ title }}</h1>
       <p v-if="connection === 'down' || connection === 'behind'" class="lost"><PhWarningCircle size="1.3em" weight="fill" />{{ connection === 'down' ? 'Checks are not arriving' : 'Connection lost' }}{{ state ? `, last from ${ago(connection === 'down' ? state.engine.seenAt ?? heardAt : heardAt, now)}` : '' }}</p>
       <div class="when"><span>{{ today }}</span><b>{{ clock }}</b></div>
     </header>
@@ -114,8 +115,7 @@ const tone = computed(() => {
 .wall { height: 100vh; overflow: hidden; display: flex; flex-direction: column; padding: 1.3em 1.6em 1.6em; gap: 1.2em; background: var(--bg); line-height: 1.3; cursor: none; }
 .wall.awake { cursor: auto; }
 header { display: flex; align-items: center; gap: 2em; flex: none; }
-h1 { font-size: 2.3em; line-height: 1.15; font-weight: 600; display: flex; align-items: center; gap: 0.5em; letter-spacing: -0.01em; white-space: nowrap; }
-h1 .dot { width: 0.5em; height: 0.5em; }
+h1 { font-size: 2.3em; line-height: 1.15; font-weight: 600; padding: 0.14em 0.55em 0.18em; border-radius: 0.32em; letter-spacing: -0.01em; white-space: nowrap; }
 .when { margin-left: auto; display: flex; align-items: baseline; gap: 1em; color: var(--ink-2); white-space: nowrap; }
 .when span { font-size: 1.2em; }
 .when b { font-size: 2.3em; line-height: 1.15; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }

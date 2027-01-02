@@ -9,6 +9,6 @@
   display: flex; flex-wrap: wrap; gap: 1px; background: var(--line);
   border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow-rest); overflow: hidden;
 }
-.strip > :deep(*) { flex: 1 1 138px; min-width: 0; }
+.strip > :deep(*) { flex: 1 1 var(--least, 138px); min-width: 0; }
 @media (max-width: 720px) { .strip > :deep(*) { flex-basis: 40%; } }
 </style>

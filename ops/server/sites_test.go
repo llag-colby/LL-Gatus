@@ -64,14 +64,15 @@ func TestSitesFileWins(t *testing.T) {
 		t.Fatal(err)
 	}
 	machines := []Machine{{Name: "LLHO-WKS1", ExternalIP: "198.51.100.10"}}
-	assignSites(machines, known("hoover", "198.51.100.10"), readSitesFile(path))
+	fixed, _ := readSitesFile(path)
+	assignSites(machines, known("hoover", "198.51.100.10"), fixed)
 	if machines[0].Site != "muscle-shoals" {
 		t.Fatalf("got %q", machines[0].Site)
 	}
 	if err := os.WriteFile(path, []byte(`{broken`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := readSitesFile(path); len(got) != 0 {
+	if got, _ := readSitesFile(path); len(got) != 0 {
 		t.Fatalf("a broken file gave %v", got)
 	}
 }

@@ -1,16 +1,19 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { PhArrowRight, PhCheckCircle, PhPhone, PhPhoneSlash, PhPhoneX, PhWarning, PhWarningOctagon, PhWifiHigh, PhWifiX } from '@phosphor-icons/vue'
-import { now, state } from '../lib/live'
+import { PhArrowRight, PhCheckCircle, PhPhone, PhPhoneSlash, PhPhoneX, PhTreeStructure, PhWarning, PhWarningOctagon, PhWifiHigh, PhWifiX } from '@phosphor-icons/vue'
+import { connection, now, state } from '../lib/live'
+import { firewallBox, linkBox, modemBoxes, networkBox, noModem, otherBoxes, phoneBox, switchBox, wifiBox, type Box } from '../lib/boxes'
 import { useLoad } from '../lib/load'
 import { usePanel } from '../lib/panel'
-import { ago, brief, carrier, dateTime, num, pct, plural, sinceText, span, stateWord, threatName, threatTone, threatWord, uptime } from '../lib/format'
+import { ago, brief, carrier, dateTime, num, pct, plural, sinceText, span, threatName, threatTone, threatWord, uptime } from '../lib/format'
 import { actNames, fleetOrder, fleetState, fleetWord } from '../lib/fleet'
 import type { SitePage } from '../lib/types'
 import Stat from '../parts/Stat.vue'
 import StatStrip from '../parts/StatStrip.vue'
 import DayStrip from '../parts/DayStrip.vue'
+import Block from '../parts/Block.vue'
+import StateTag from '../parts/StateTag.vue'
 import Problem from '../parts/Problem.vue'
 import Waiting from '../parts/Waiting.vue'
 import Lines from '../charts/Lines.vue'
@@ -31,6 +34,15 @@ const line = computed(() => {
   if (s.links.length === 1) return s.links[0].state === 'stale' ? 'Its only link has stopped reporting.' : `Connected through ${carrier(s.links[0])}, with no second link to fall back on.`
   return up.length === s.links.length ? `Connected through ${up.map(carrier).join(' and ')}.` : `Running on ${up.map(carrier).join(' and ')} alone.`
 })
+const boxes = computed<Box[]>(() => {
+  const s = site.value, t = now.value
+  if (!s) return []
+  const some = (b?: Box | false) => (b ? [b] : [])
+  return [...s.links.map((l) => linkBox(l, t)), ...(s.modems?.length ? modemBoxes(s, t) : [noModem(s)]), firewallBox(s, t), ...(s.switches ? [] : s.wifi ? [] : [networkBox(s, t)]),
+    ...some(s.switches && switchBox(s.switches, t)), ...some(s.wifi && wifiBox(s.wifi, t)), ...some(s.phones && phoneBox(s.phones, t)), ...otherBoxes(s, t)]
+})
+/** The last list UniFi gave is old, so nothing in it is known to work. */
+const unseen = computed(() => site.value?.switches?.state === 'stale')
 const act = computed(() => actNames(state.value?.security.act ?? []))
 const counts = computed(() => fleetOrder.map((f) => ({ f, n: (data.value?.machines ?? []).filter((m) => fleetState(m, act.value, now.value) === f).length })))
 const phones = computed(() => data.value?.phones ?? [])
@@ -38,7 +50,6 @@ const offPhones = computed(() => phones.value.filter((p) => !p.online && !p.excl
 const onPhones = computed(() => phones.value.filter((p) => p.online && !p.excluded))
 const ignored = computed(() => phones.value.filter((p) => p.excluded).length)
 const downtime = computed(() => (data.value?.outages ?? []).reduce((n, o) => n + ((o.to || now.value) - o.from), 0))
-const tone = { down: 'err', warn: 'warn', stale: '', ok: 'ok', off: '', none: '' }
 const jump = (e: Event) => router.push(`/sites/${(e.target as HTMLSelectElement).value}`)
 </script>
 
@@ -56,11 +67,11 @@ const jump = (e: Event) => router.push(`/sites/${(e.target as HTMLSelectElement)
       <RouterLink v-if="i.area === 'security'" :to="panel.to('machine', i.to.split('machine=')[1])" class="btn small">Show it</RouterLink>
     </div>
 
+    <div v-if="site" class="boxes" :class="{ old: connection === 'down' }"><Block v-for="b in boxes" :key="b.key" :box="b" :site="site.name" host /></div>
+
     <template v-if="site && data">
       <StatStrip>
         <Stat label="Connected, 30 days" :value="uptime(site.month)" :sub="data.outages.length ? `${plural(data.outages.length, 'link outage')}` : 'No link outages'" />
-        <Stat v-for="l in site.links" :key="l.key" :label="carrier(l)" :value="l.state === 'down' ? 'Down' : l.state === 'stale' ? 'No news' : l.ms >= 0 ? `${l.ms} ms` : 'Waiting'" :sub="l.state === 'ok' ? uptime(l.month) + ' in 30 days' : sinceText(l, now)" :tone="l.state === 'down' ? 'err' : l.state === 'warn' || l.state === 'stale' ? 'warn' : ''" />
-        <Stat v-if="site.phones" label="Desk phones" :value="site.phones.counts ? num(site.phones.counts.online) : stateWord[site.phones.state]" :of="site.phones.counts?.total" :sub="offPhones.length ? `${offPhones.length} offline` : 'All online'" :tone="offPhones.length ? 'warn' : ''" />
         <Stat v-if="site.machines" label="Computers" :value="num(site.machines.total)" :sub="`${site.machines.online} online now`" :to="{ path: '/security/computers', query: { site: slug } }" />
         <Stat v-if="site.machines" label="Critical CVEs" :value="`${pct(site.machines.critical, site.machines.total)}%`" sub="of its computers" :to="{ path: '/security/computers', query: { site: slug, show: 'critical' } }" />
       </StatStrip>
@@ -76,12 +87,12 @@ const jump = (e: Event) => router.push(`/sites/${(e.target as HTMLSelectElement)
           <div class="sec-head"><h2>Links</h2></div>
           <ul class="links">
             <li v-for="l in site.links" :key="l.key">
-              <p><b>{{ carrier(l) }}</b><span class="pill" :class="tone[l.state]">{{ stateWord[l.state] }}</span></p>
+              <p><b>{{ carrier(l) }}</b><StateTag :check="l" /></p>
               <p class="ink2"><span class="mono">{{ l.host || 'No address yet' }}</span><span>{{ l.isp ? l.label : '' }}</span></p>
               <p><DayStrip :strip="l.strip" :step="6" /><span class="num ink2">{{ uptime(l.month) }}</span></p>
             </li>
             <li v-if="data.uplinks.length">
-              <p><b>{{ data.gateway || 'Firewall' }}</b><span v-if="site.firewall" class="pill" :class="tone[site.firewall.state]">{{ stateWord[site.firewall.state] }}</span></p>
+              <p><b>{{ data.gateway || 'Firewall' }}</b><StateTag v-if="site.firewall" :check="site.firewall" /></p>
               <p v-for="u in data.uplinks" :key="u.name" class="ink2"><span>{{ u.name }}</span><span class="mono">{{ u.ip }}</span><span :class="u.up ? 't-ok' : 't-err'">{{ u.up ? 'Up' : u.plugged ? 'Down' : 'Unplugged' }}</span></p>
             </li>
           </ul>
@@ -114,16 +125,20 @@ const jump = (e: Event) => router.push(`/sites/${(e.target as HTMLSelectElement)
         </section>
 
         <section class="sec">
-          <div class="sec-head"><h2>Phones and Wi-Fi</h2></div>
+          <div class="sec-head"><h2>Phones, switches and Wi-Fi</h2></div>
           <div class="sec-body gear">
             <template v-if="phones.length">
               <p class="ink2"><component :is="offPhones.length ? PhPhoneX : PhPhone" :size="16" :class="offPhones.length ? 't-warn' : 't-ok'" />{{ onPhones.length }} of {{ onPhones.length + offPhones.length }} phones online<template v-if="ignored">, {{ ignored }} ignored</template></p>
               <ul v-if="offPhones.length" class="off"><li v-for="p in offPhones.slice(0, 8)" :key="p.ext"><PhPhoneSlash :size="14" class="t-warn" /><b class="num">{{ p.ext }}</b><span class="cut">{{ p.name }}</span><span class="ink3 cut">{{ p.model }}</span></li></ul>
             </template>
             <p v-else class="ink3">Phones are not watched at this site.</p>
+            <template v-if="data.switches.length">
+              <p class="ink2"><PhTreeStructure :size="16" :class="unseen ? 't-warn' : data.switches.some((d) => !d.online) ? 't-err' : 't-ok'" /><template v-if="unseen">{{ data.switches.length }} switches, not reporting</template><template v-else>{{ data.switches.filter((d) => d.online).length }} of {{ data.switches.length }} switches online</template></p>
+              <ul class="aps"><li v-for="d in data.switches" :key="d.name" v-note="d.model || (d.pinged ? 'Pinged' : '')" class="fill" :class="unseen && !d.pinged ? '' : d.online ? 'ok' : 'down'">{{ d.name }}</li></ul>
+            </template>
             <template v-if="data.aps.length">
               <p class="ink2"><component :is="data.aps.some((a) => !a.online && !a.ignored) ? PhWifiX : PhWifiHigh" :size="16" :class="data.aps.some((a) => !a.online && !a.ignored) ? 't-warn' : 't-ok'" />{{ data.aps.filter((a) => a.online).length }} of {{ data.aps.length }} access points online<template v-if="site.wifi?.counts?.clients">, {{ site.wifi.counts.clients }} devices on them</template></p>
-              <ul class="aps"><li v-for="a in data.aps" :key="a.name" v-note="`${a.model}${a.ignored ? ', ignored on purpose' : ''}`" :class="{ bad: !a.online && !a.ignored, skip: a.ignored }"><i class="dot" :class="a.online ? 'ok' : a.ignored ? '' : 'err'" />{{ a.name }}</li></ul>
+              <ul class="aps"><li v-for="a in data.aps" :key="a.name" v-note="`${a.model}${a.ignored ? ', ignored on purpose' : ''}`" class="fill" :class="a.ignored ? 'skip' : site.wifi?.state === 'stale' ? '' : a.online ? 'ok' : 'down'">{{ a.name }}</li></ul>
             </template>
           </div>
         </section>
@@ -134,6 +149,9 @@ const jump = (e: Event) => router.push(`/sites/${(e.target as HTMLSelectElement)
 </template>
 
 <style scoped>
+.boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(138px, 1fr)); gap: 8px; font-size: 14px; }
+.boxes > * { min-height: 76px; border-radius: 10px; padding-inline: 14px; }
+.old { filter: grayscale(0.85); }
 .top { grid-template-columns: minmax(0, 1fr) 340px; }
 .three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .links { padding: 0 16px 8px; }
@@ -163,8 +181,7 @@ i.away { background: var(--panel); border: 1.25px solid var(--control-border); }
 .off b { font-weight: 500; }
 .off .ink3 { margin-left: auto; font-size: 12px; }
 .aps { display: flex; flex-wrap: wrap; gap: 6px; }
-.aps li { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 12px; background: var(--info-soft); font-size: 12px; color: var(--ink-2); }
-.aps .bad { background: var(--err-soft); color: var(--err); }
+.aps li { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 6px; font-size: 12px; font-weight: 500; }
 .aps .skip { text-decoration: line-through; }
 .link { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
 @media (max-width: 1180px) { .top, .three { grid-template-columns: minmax(0, 1fr); } }

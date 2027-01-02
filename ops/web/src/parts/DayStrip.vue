@@ -6,7 +6,7 @@ import { now } from '../lib/live'
 
 // Thirty days, today at the right. A good day is a short quiet tick. A day
 // with trouble is full height, so it stands out without its color too.
-const props = withDefaults(defineProps<{ strip?: number[]; step?: number; height?: number; days?: number }>(), { step: 5, height: 18, days: 30 })
+const props = withDefaults(defineProps<{ strip?: number[]; step?: number; height?: number; days?: number; plain?: boolean }>(), { step: 5, height: 18, days: 30 })
 const strip = computed(() => (props.strip ?? []).slice(-props.days))
 
 const kind = (v: number) => (v < 0 ? 'none' : v >= 0.9995 ? 'good' : v >= 0.98 ? 'bump' : 'bad')
@@ -30,11 +30,11 @@ function point(e: PointerEvent) {
 </script>
 
 <template>
-  <svg v-if="strip.length" class="days" :width="days * step - 2" :height="height" role="img" :aria-label="label" @pointermove="point" @pointerleave="hideNote">
+  <svg v-if="strip.length" class="days" :class="{ plain }" :width="days * step - 2" :height="height" role="img" :aria-label="label" @pointermove="point" @pointerleave="hideNote">
     <rect width="100%" height="100%" fill="transparent" />
     <rect v-for="t in ticks" :key="t.x" :class="t.k" :x="t.x" :y="t.y" :width="step - 2" :height="t.h" rx="1.5" />
   </svg>
-  <span v-else class="ink3">No history yet</span>
+  <span v-else :class="{ ink3: !plain }">No history yet</span>
 </template>
 
 <style scoped>
@@ -42,4 +42,8 @@ function point(e: PointerEvent) {
 .bump { fill: var(--warn-edge); }
 .bad { fill: var(--err-fill); }
 .none { fill: var(--line); }
+/* On a box that is already red, yellow or green: the text color, paler when fine. */
+.plain rect[class] { fill: currentColor; }
+.plain .good { opacity: 0.5; }
+.plain .none { opacity: 0.2; }
 </style>

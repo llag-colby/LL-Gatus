@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { PhFolders, PhGlobe, PhHardDrives } from '@phosphor-icons/vue'
+import { PhFolders, PhGlobe, PhHardDrives, PhWarning, PhWarningOctagon } from '@phosphor-icons/vue'
 import { now, state } from '../lib/live'
+import { isBad } from '../lib/boxes'
 import { bytes, pct, plural, sinceText, uptime } from '../lib/format'
 import type { Check, Group } from '../lib/types'
+import Fit from '../parts/Fit.vue'
 import DayStrip from '../parts/DayStrip.vue'
-import Meter from '../parts/Meter.vue'
-import Spark from '../charts/Spark.vue'
-import StateTag from '../parts/StateTag.vue'
 import Waiting from '../parts/Waiting.vue'
 
 const groups = computed(() => state.value?.groups ?? [])
@@ -16,73 +15,60 @@ const down = computed(() => all.value.filter((c) => c.state === 'down').length)
 const look = computed(() => all.value.filter((c) => c.state === 'warn' || c.state === 'stale').length)
 const title = computed(() => (!all.value.length ? 'Servers and apps' : down.value ? `${plural(down.value, 'thing is', 'things are')} down` : look.value ? `${plural(look.value, 'thing needs', 'things need')} a look` : 'Servers and apps are all answering'))
 const icon = { domain: PhHardDrives, apps: PhGlobe, shares: PhFolders, other: PhHardDrives }
+const names = { domain: '', apps: '', shares: 'File shares', other: '' }
 
-/** A controller and its DNS answer are one server: one row, two times. */
-function rows(g: Group) {
-  const dns = new Map(g.checks.filter((c) => c.label.startsWith('DNS ')).map((c) => [c.label.slice(4), c]))
-  return g.checks.filter((c) => !c.label.startsWith('DNS ') || g.kind !== 'domain').map((c) => ({ c, dns: g.kind === 'domain' ? dns.get(c.label) : undefined }))
-}
-const worse = (a: Check, b?: Check) => (b && a.state === 'ok' && b.state !== 'ok' ? b : a)
-const ms = (c?: Check) => (!c ? '' : c.state === 'down' ? 'Down' : c.ms >= 0 ? `${c.ms} ms` : '')
+/** DNS sits next to the server that answers it. */
+const order = (g: Group) => (g.kind !== 'domain' ? g.checks : [...g.checks].sort((a, b) => a.label.replace(/^DNS /, '').localeCompare(b.label.replace(/^DNS /, '')) || a.label.length - b.label.length))
+const space = (c: Check) => c.counts?.totalBytes
 const used = (c: Check) => pct((c.counts?.totalBytes ?? 0) - (c.counts?.freeBytes ?? 0), c.counts?.totalBytes ?? 0)
-const fullness = (c: Check) => (used(c) >= 95 ? 'err' : used(c) >= 85 ? 'warn' : '')
+const value = (c: Check) => {
+  if (c.state === 'down') return 'Down'
+  if (c.state === 'stale') return 'No news'
+  if (c.state === 'off') return 'Paused'
+  if (space(c)) return `${bytes(c.counts!.freeBytes)} free`
+  return c.ms >= 0 ? `${c.ms} ms` : 'Waiting'
+}
+const more = (c: Check) => {
+  if (c.reason) return `${c.reason}${c.since ? `, for ${sinceText(c, now.value)}` : ''}`
+  if (space(c)) return `${used(c)}% of ${bytes(c.counts!.totalBytes)} used`
+  return 'Working'
+}
 </script>
 
 <template>
   <div class="page">
-    <header class="page-head"><div><h1>{{ title }}</h1><p v-if="all.length">{{ plural(all.length, 'check') }} on domain controllers, file shares and hosted apps.</p></div></header>
-    <Waiting v-if="!state" :heights="[260, 200]" />
+    <header class="page-head"><div><h1>{{ title }}</h1><p v-if="all.length">{{ plural(all.length, 'check') }} on servers, file shares and hosted apps.</p></div></header>
+    <Waiting v-if="!state" :heights="[180, 180, 180]" />
     <section v-else-if="!all.length" class="sec"><div class="empty plain"><PhHardDrives :size="28" /><b>No servers or apps yet</b><span>Any check in the current dashboard that is not a site shows up here.</span></div></section>
-    <template v-for="g in groups" v-else :key="g.name">
-      <section v-if="g.kind === 'shares'" class="sec">
-        <div class="sec-head"><component :is="icon[g.kind]" :size="18" class="ink3" /><h2>File shares</h2><span class="facts">Opened and read every five minutes, like a person would</span></div>
-        <ul class="shares">
-          <li v-for="c in g.checks" :key="c.key">
-            <p class="top"><b>{{ c.label }}</b><span class="mono ink3 cut">{{ c.host }}</span><StateTag :check="c" /></p>
-            <template v-if="c.counts?.totalBytes">
-              <Meter :value="used(c)" :tone="fullness(c)" :label="`${used(c)}% full`" />
-              <p class="num ink2"><span><b>{{ bytes(c.counts.freeBytes) }}</b> free of {{ bytes(c.counts.totalBytes) }}</span><span>{{ used(c) }}% full</span></p>
-            </template>
-            <p v-if="c.reason" :class="c.state === 'down' ? 't-err' : 't-warn'">{{ c.reason }}{{ c.since ? `, for ${sinceText(c, now)}` : '' }}</p>
-            <p class="days"><DayStrip :strip="c.strip" :step="5" :height="14" /><span class="num ink2">{{ uptime(c.month) }}</span></p>
-          </li>
-        </ul>
-      </section>
-
-      <section v-else class="sec">
-        <div class="sec-head"><component :is="icon[g.kind]" :size="18" class="ink3" /><h2>{{ g.name }}</h2></div>
-        <div class="scroll-x">
-          <table class="table">
-            <thead><tr><th>Name</th><th :class="{ long: g.kind === 'apps' }">Address</th><th class="r">{{ g.kind === 'apps' ? 'Answers in' : 'Ping' }}</th><th v-if="g.kind === 'domain'" class="r">DNS</th><th class="sp">Last 40 checks</th><th class="long">Last 30 days</th><th class="r long">Uptime</th><th>State</th></tr></thead>
-            <tbody>
-              <tr v-for="{ c, dns } in rows(g)" :key="c.key">
-                <td class="name">{{ c.label }}</td>
-                <td class="ink2" :class="g.kind === 'apps' ? 'long' : 'mono'">{{ c.host }}</td>
-                <td class="r" :class="{ 't-err': c.state === 'down' }">{{ ms(c) }}</td>
-                <td v-if="g.kind === 'domain'" class="r" :class="{ 't-err': dns?.state === 'down' }">{{ ms(dns) }}</td>
-                <td class="sp"><Spark :values="c.spark" /></td>
-                <td class="long"><DayStrip :strip="c.strip" :step="6" /></td>
-                <td class="r long">{{ uptime(c.month) }}</td>
-                <td><StateTag :check="worse(c, dns)" :what="worse(c, dns) === dns ? 'DNS' : ''" /><span v-if="worse(c, dns).reason" class="why">{{ worse(c, dns).reason }}{{ worse(c, dns).since ? `, for ${sinceText(worse(c, dns), now)}` : '' }}</span></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </template>
+    <div v-else class="groups"><section v-for="g in groups" :key="g.name" :style="{ flex: `1 1 ${Math.min(100, g.checks.length * 15)}%`, minWidth: `min(100%, ${Math.min(3, g.checks.length) * 215}px)` }">
+      <h2><component :is="icon[g.kind]" :size="18" class="ink3" />{{ names[g.kind] || g.name }}</h2>
+      <Fit class="boxes" :n="g.checks.length" :least="210">
+        <li v-for="c in order(g)" :key="c.key" class="fill" :class="c.state">
+          <p class="top"><b>{{ c.label }}</b><PhWarningOctagon v-if="c.state === 'down'" :size="20" weight="fill" /><PhWarning v-else-if="isBad(c)" :size="20" weight="fill" /></p>
+          <p class="value">{{ value(c) }}</p>
+          <p>{{ more(c) }}</p>
+          <p v-if="space(c) && c.state !== 'down' && c.state !== 'stale'" class="bar"><i :style="{ width: `${used(c)}%` }" /></p>
+          <p class="host">{{ c.host }}</p>
+          <p class="foot"><DayStrip :strip="c.strip" :step="5" :height="16" plain /><span class="few">30 days</span><span class="num">{{ uptime(c.month) }}</span></p>
+        </li>
+      </Fit>
+    </section></div>
   </div>
 </template>
 
 <style scoped>
-td { white-space: nowrap; }
-.name { font-weight: 500; }
-.why { margin-left: 8px; color: var(--ink-2); font-size: 12px; }
-.shares { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); border-top: 1px solid var(--line); }
-.shares li { padding: 14px 16px; display: grid; gap: 9px; align-content: start; border-right: 1px solid var(--line); margin-right: -1px; min-width: 0; }
-.shares p { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.shares .top b { font-size: 16px; line-height: 22px; font-weight: 600; }
-.shares .top > :last-child { margin-left: auto; }
-.shares .num b { font-weight: 600; color: var(--ink); }
-@media (max-width: 1100px) { .sp { display: none; } }
-@media (max-width: 720px) { .long { display: none; } }
+h2 { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+.groups { display: flex; flex-wrap: wrap; gap: 20px 24px; }
+.groups > section { display: flex; flex-direction: column; }
+.boxes { flex: 1; }
+li { border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; min-width: 0; box-shadow: var(--shadow-rest); }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; }
+.top b { font-weight: 600; }
+.value { font-size: 24px; line-height: 32px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.host { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.bar { height: 6px; border-radius: 3px; margin: 6px 0; background: color-mix(in srgb, currentColor 26%, transparent); overflow: hidden; }
+.bar i { display: block; height: 100%; background: currentColor; }
+.few { display: none; }
+@media (max-width: 720px) { .foot :deep(svg) { display: none; } .few { display: inline; } .value { font-size: 21px; } }
+.foot { margin-top: auto; padding-top: 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 </style>

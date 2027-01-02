@@ -47,6 +47,12 @@ for (const line of config.split('\n')) {
   else if (group && current) current.group = group[1]
   else if (url && current) current.url = url[1]
 }
+// Rows a person would add from the current dashboard, so the boxes for a store
+// without UniFi can be seen filled in.
+for (const [name, group, url] of [
+  ['Hoover', 'Gateway', 'icmp://10.16.0.1'], ['Hoover', 'Core Switch', 'icmp://10.16.0.2'], ['Hoover', 'Parts Switch', 'icmp://10.16.0.3'],
+  ['Florence', 'Modem 1', 'icmp://192.168.100.1'], ['Florence', 'Modem 2', 'icmp://192.168.101.1'], ['Florence', 'Gateway', 'icmp://10.8.0.1'],
+]) checks.push({ name, group, url })
 for (const c of checks) {
   c.key = keyOf(c.group, c.name)
   c.host = c.url.replace(/^\w+:\/\//, '').replace(/\/$/, '')
@@ -68,6 +74,7 @@ if (scenario === 'busy') {
   fault('SMB Shares', 'P:', 2, ['authentication failed for the service account'])
   fault('SMB Shares', 'K:', 5 * 60, ['12% free (warn at 15%)'], true)
   fault('Todd Oue', 'WAN 1', 9 * 24 * 60, ['stale'])
+  fault('Decatur KIA', 'WAN 1', 20 * 24 * 60, ['read icmp: i/o timeout'])
 }
 if (scenario === 'outage') {
   fault('Bessemer', 'WAN 1', 22, ['read icmp: i/o timeout'])
@@ -77,6 +84,8 @@ if (scenario === 'outage') {
   fault('Todd Oue', 'WAN 1', 64, ['read icmp: i/o timeout'])
   fault('Prattville', 'WAN 2', 134, ['read icmp: i/o timeout'])
   fault('Hoover', 'WAN 1', 7, ['read icmp: i/o timeout'])
+  fault('Hoover', 'Parts Switch', 7, ['read icmp: i/o timeout'])
+  fault('Florence', 'Gateway', 3, ['read icmp: i/o timeout'])
   fault('Cullman', 'Phones', 41, ['11 of 24 phones offline'], true)
   fault('Domain Controllers', 'DNS HV-DC01', 12, ['read udp: i/o timeout'])
   fault('Hosted Apps', 'DealQ', 6, ['x509: certificate has expired or is not yet valid'])
@@ -174,6 +183,9 @@ for (const c of checks.filter((x) => x.group === 'Phones')) {
   }
 }
 
+const switchNames = ['MDF Core', 'Service', 'Parts', 'Showroom', 'Body Shop', 'Offices', 'Warehouse']
+const roster = (c) => switchNames.slice(0, { 'Ivory Tower': 7, Alabaster: 3, Bessemer: 4 }[c.name] ?? 2)
+  .map((name) => ({ name, model: pick(['USW Pro Max 24', 'USW Pro 48', 'USW Lite 16']), switch: true, state: scenario !== 'calm' && c.name === 'Alabaster' && name === 'Parts' ? 'OFFLINE' : 'ONLINE' }))
 const unifi = {}
 for (const c of checks.filter((x) => x.group === 'Firewall')) {
   const wans = checks.filter((x) => x.name === c.name && /^WAN/.test(x.group))
@@ -182,7 +194,8 @@ for (const c of checks.filter((x) => x.group === 'Firewall')) {
     counts: { wansUp: wans.filter((w) => !faults.get(w.key)).length, wansTotal: wans.length, wansExpected: wans.length },
     detail: {
       gateway: { name: c.name, model: pick(['UDM Pro Max', 'UDM SE', 'UXG Enterprise']), version: '4.2.8', state: 'ONLINE' },
-      wans: wans.map((w) => ({ id: w.group.split(' (')[0], up: !faults.get(w.key), plugged: true, ip: w.host.replace(/\d+$/, (n) => String(Number(n) + 1)), speedType: 'GbE' })),
+      devices: roster(c),
+      wans: wans.map((w) => ({ id: w.group.split(' (')[0], up: c.name === 'Decatur KIA' || !faults.get(w.key), plugged: true, ip: w.host.replace(/\d+$/, (n) => String(Number(n) + 1)), speedType: 'GbE' })),
     },
   }
 }

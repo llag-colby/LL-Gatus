@@ -275,3 +275,122 @@ func TestADeadServerIsOneIssue(t *testing.T) {
 		t.Errorf("got %q", titles)
 	}
 }
+
+func TestPartOf(t *testing.T) {
+	t.Parallel()
+	for group, want := range map[string]string{
+		"WAN 1 (ATT Fiber)": partLink, "WAN 1": partLink, "Modem 1": partModem, "WAN 2 Modem": partModem,
+		"Firewall": partFirewall, "Gateway": partFirewall, "Core Switch": partSwitch, "Switch 3": partSwitch, "MDF": partSwitch,
+		"Wireless": partWifi, "Wi-Fi": partWifi, "AP Lobby": partWifi, "Phones": partPhones, "Controller": partOther, "Map server": partOther,
+	} {
+		if got := partOf(group); got != want {
+			t.Errorf("%s is a %s, want %s", group, got, want)
+		}
+	}
+}
+
+func unifiSnap(detail string) sideSnapshot {
+	return sideSnapshot{Counts: Counts{"wansUp": 1}, Detail: []byte(detail)}
+}
+
+func buildOne(t *testing.T, b *Builder) (Site, []Issue) {
+	t.Helper()
+	st := b.build(noon)
+	if len(st.Sites) != 1 {
+		t.Fatalf("got %d sites", len(st.Sites))
+	}
+	return st.Sites[0], st.Issues
+}
+
+// A store without UniFi: every part is a ping somebody added.
+func TestPingedPartsFillTheBoxes(t *testing.T) {
+	t.Parallel()
+	b := testBuilder()
+	b.eng.endpoints = []engEndpoint{
+		endpoint("Hoover", "WAN 1 (ATT Fiber)", "++++"), endpoint("Hoover", "Modem 1", "++--"), endpoint("Hoover", "Gateway", "++++"),
+		endpoint("Hoover", "Core Switch", "++++"), endpoint("Hoover", "Parts Switch", "++--"), endpoint("Hoover", "Controller", "++--"),
+	}
+	s, issues := buildOne(t, b)
+	if s.State != stateWarn {
+		t.Errorf("only losing the internet takes a site down, got %s", s.State)
+	}
+	if len(s.Modems) != 1 || s.Modems[0].State != stateDown || s.Firewall == nil || s.Firewall.Ms != 20 || s.Firewall.Host == "" {
+		t.Errorf("modems %+v, firewall %+v", s.Modems, s.Firewall)
+	}
+	if w := s.Switches; w == nil || w.State != stateWarn || w.Reason != "Parts Switch is offline" || w.Counts["online"] != 1 || w.Since == 0 {
+		t.Errorf("switches %+v", s.Switches)
+	}
+	var titles []string
+	for _, i := range issues {
+		titles = append(titles, i.Title)
+	}
+	for _, want := range []string{"Hoover Modem 1 is down", "Hoover has a switch to look at", "Hoover Controller is down"} {
+		if !slices.Contains(titles, want) {
+			t.Errorf("%q is missing from %q", want, titles)
+		}
+	}
+}
+
+func TestSwitchesFromUniFi(t *testing.T) {
+	t.Parallel()
+	b := testBuilder()
+	b.ignore = map[string]bool{"old one": true}
+	fw := endpoint("Hoover", "Firewall", "++++")
+	b.eng.endpoints = []engEndpoint{endpoint("Hoover", "Gateway", "++++"), endpoint("Hoover", "WAN 1", "++++"), fw}
+	b.eng.unifi[fw.Key] = unifiSnap(`{"devices":[{"name":"MDF","switch":true,"state":"ONLINE"},{"name":"Parts","switch":true,"state":"OFFLINE"},
+		{"name":"Old one","switch":true,"state":"OFFLINE"},{"name":"AP","state":"OFFLINE"}]}`)
+	s, _ := buildOne(t, b)
+	if w := s.Switches; w == nil || w.State != stateWarn || w.Reason != "Parts is offline" || w.Counts["total"] != 2 {
+		t.Fatalf("switches %+v", s.Switches)
+	}
+	// What UniFi says and the ping of its address are one box.
+	if f := s.Firewall; f.Key != fw.Key || f.Counts["wansUp"] != 1 || f.Ms != 20 {
+		t.Errorf("firewall %+v", f)
+	}
+	// An hour later nothing has been heard, so the switches are not known to work.
+	if old := b.build(noon.Add(time.Hour)).Sites[0].Switches; old.State != stateStale {
+		t.Errorf("old news reads as %s", old.State)
+	}
+	// Nor are they when the gateway they are seen through is down.
+	b.eng.endpoints[2] = endpoint("Hoover", "Firewall", "----")
+	s, issues := buildOne(t, b)
+	if s.Switches.State != stateStale || s.Switches.Reason != reasonUnseen {
+		t.Errorf("switches behind a dead gateway: %+v", s.Switches)
+	}
+	for _, i := range issues {
+		if strings.Contains(i.Title, "switch") {
+			t.Errorf("the dead gateway already says it: %+v", i)
+		}
+	}
+}
+
+func TestUptimeOfASiteThatIgnoresPings(t *testing.T) {
+	t.Parallel()
+	b := testBuilder()
+	wan, fw := endpoint("Hoover", "WAN 1", "-----"), endpoint("Hoover", "Firewall", "++++")
+	b.eng.endpoints = []engEndpoint{wan, fw}
+	b.eng.unifi[fw.Key] = unifiSnap(`{"wans":[{"up":true,"ip":"192.0.2.1"}]}`)
+	today := noon.In(b.cfg.Timezone).Format("2006-01-02")
+	b.eng.days[wan.Key] = []Day{{Date: today, Up: 0, Checks: 100}}
+	b.eng.days[fw.Key] = []Day{{Date: today, Up: 1, Checks: 100}}
+	if s, _ := buildOne(t, b); s.Month != 1 || s.Links[0].Month != 0 {
+		t.Errorf("site %v, link %v", s.Month, s.Links[0].Month)
+	}
+}
+
+func TestAGatewayThatReportsIsNotOffline(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, pings, wans, want string }{
+		{"pings dropped for a long time", "-----", `[{"up":true,"ip":"10.0.0.9"}]`, stateWarn},
+		{"it only just went quiet", "+++--", `[{"up":true,"ip":"192.0.2.1"}]`, stateDown},
+		{"the uplink is down", "-----", `[{"up":false,"ip":"192.0.2.1"}]`, stateDown},
+	} {
+		b := testBuilder()
+		fw := endpoint("Hoover", "Firewall", "++++")
+		b.eng.endpoints = []engEndpoint{endpoint("Hoover", "WAN 1", tc.pings), fw}
+		b.eng.unifi[fw.Key] = unifiSnap(`{"wans":` + tc.wans + `}`)
+		if s, _ := buildOne(t, b); s.State != tc.want || s.Links[0].State != tc.want {
+			t.Errorf("%s: site %s, link %+v", tc.name, s.State, s.Links[0])
+		}
+	}
+}

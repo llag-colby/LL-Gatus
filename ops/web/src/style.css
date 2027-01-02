@@ -35,6 +35,19 @@
   --note-ink: oklch(0.27 0.03 80);
   --inverse: #1a2133;
 
+  /* Red, yellow, green: the fill of a whole box, and the text on it. */
+  --go: #17854f;
+  --go-deep: #0f6a3d;
+  --slow: #fabd2b;
+  --slow-deep: #eba50c;
+  --stop: #d22f37;
+  --stop-deep: #ab1f27;
+  --fill-ink: #ffffff;
+  --slow-ink: #2a1b00;
+  --rest: #cdd4de;
+  --gap: #cdd4de;
+  --gap-ink: #434c5e;
+
   /* Charts: four that stay apart for color-blind readers. */
   --c1: #2f6bff;
   --c2: #e58f00;
@@ -87,6 +100,16 @@
   --err-soft: oklch(0.31 0.07 22);
   --info-soft: oklch(0.29 0.016 262);
   --inverse: oklch(0.34 0.02 262);
+
+  --go: oklch(0.51 0.115 156);
+  --go-deep: oklch(0.42 0.095 156);
+  --slow: oklch(0.83 0.155 83);
+  --slow-deep: oklch(0.75 0.155 76);
+  --stop: oklch(0.57 0.205 25);
+  --stop-deep: oklch(0.46 0.175 25);
+  --rest: oklch(0.34 0.016 262);
+  --gap: oklch(0.34 0.016 262);
+  --gap-ink: oklch(0.78 0.014 262);
 
   --c1: #5b8bff;
   --c2: #c98211;
@@ -206,6 +229,15 @@ svg { display: block; flex: none; }
 .dot.down, .dot.err { background: var(--err-fill); }
 .dot.stale { background: none; border: 1.5px solid var(--warn-edge); }
 .dot.info { background: var(--control-border); }
+/* A box filled with its state. "deep" is the frame around smaller boxes. */
+.fill { background: var(--rest); color: var(--ink-2); }
+.fill.ok { background: var(--go); color: var(--fill-ink); }
+.fill.warn, .fill.stale { background: var(--slow); color: var(--slow-ink); }
+.fill.down { background: var(--stop); color: var(--fill-ink); }
+.fill.deep.ok { background: var(--go-deep); }
+.fill.deep.warn, .fill.deep.stale { background: var(--slow-deep); }
+.fill.deep.down { background: var(--stop-deep); }
+.fill.unset { background: var(--gap); color: var(--gap-ink); }
 .t-ok { color: var(--ok); }
 .t-warn { color: var(--warn); }
 .t-err { color: var(--err); }

@@ -52,6 +52,9 @@ Guidance for AI coding agents working in this repository.
   fork serves the dashboard with no sign-in at all (see `auth/`, same status)
 - `web/app/` — Vue 3 frontend source; builds to `web/static/` (embedded into the Go binary)
 - `vendor/` — Vendored Go dependencies (committed to repo)
+- `ops/` — The new dashboard, a separate app on port 8090 (its own Go module and
+  Vite frontend, started with `ops/up.sh`, not by `update.sh`). It only reads this
+  app's API. See `ops/README.md`. The header's "New dashboard" button goes to it
 
 ## Common Changes
 
@@ -109,6 +112,11 @@ gated by the edit token (`data/edit_token` or `GATUS_EDIT_TOKEN`). Two files in
   at load, and `HasLoadedConfigurationBeenModified` reports a change so main's
   reload loop (now every 5s) applies it. A bad entry is skipped and logged,
   never allowed to make the config invalid, because invalid configs panic
+
+`/pings?card=<site>&row=<row>` opens the form with both filled in; the empty
+boxes of the new dashboard link there. That app decides which box a ping fills
+from the row's name (`partOf` in `ops/server/parts.go`), so renaming a row can
+move it to another box.
 
 ## Testing
 

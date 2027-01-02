@@ -59,9 +59,10 @@ const routes = [
         component: SettingsView
     },
     {
-        // Straight to the ping editor (change, add or remove IPs).
+        // Straight to the ping editor (change, add or remove IPs). The query
+        // comes along: ?card= and ?row= fill in its add form.
         path: '/pings',
-        redirect: { path: '/settings', query: { tab: 'targets' } }
+        redirect: (to) => ({ path: '/settings', query: { ...to.query, tab: 'targets' } })
     }
 ];
 

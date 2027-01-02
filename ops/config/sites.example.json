@@ -2,5 +2,6 @@
   "machines": {
     "ABC": "Name of the site, as it is in config.yaml",
     "XYZ": "Another site"
-  }
+  },
+  "ignore": ["Name of a switch that is gone for good"]
 }

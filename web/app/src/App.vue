@@ -39,6 +39,16 @@
               <SearchBar />
 
               <div class="flex flex-wrap items-center justify-end gap-1">
+                <a
+                  :href="opsUrl"
+                  class="opslink"
+                  data-tooltip="Open the new dashboard"
+                  data-tip-pos="bottom"
+                  aria-label="New dashboard"
+                >
+                  <LayoutDashboard class="h-4 w-4" />
+                  <span class="navlabel">New dashboard</span>
+                </a>
                 <SimulatePanel />
                 <Button
                   variant="ghost"
@@ -175,7 +185,7 @@
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
-import { Maximize, Minimize, RefreshCw, SlidersHorizontal, Crosshair, Volume2, VolumeX } from 'lucide-vue-next'
+import { Maximize, Minimize, RefreshCw, SlidersHorizontal, Crosshair, LayoutDashboard, Volume2, VolumeX } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import SearchBar from './components/SearchBar.vue'
 import SimulatePanel from './components/SimulatePanel.vue'
@@ -196,6 +206,9 @@ const route = useRoute()
 // not to SentinelOne, Jira or the command wall.
 const PING_ROUTES = new Set(['Home', 'SiteOverview', 'EndpointDetails'])
 const showPings = computed(() => PING_ROUTES.has(route.name))
+// The new dashboard (ops/) runs on the same box on its own port, so whatever
+// name or address reached this page reaches that one too.
+const opsUrl = `http://${window.location.hostname}:8090/`
 
 // State
 const retrievedConfig = ref(false)
@@ -345,6 +358,13 @@ onUnmounted(() => {
 }
 .navlink:hover { background: hsl(var(--accent)); }
 .navlink.router-link-active { background: hsl(var(--accent)); }
+.opslink {
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  height: 2.25rem; padding: 0 0.75rem; margin-right: 0.25rem; border-radius: 0.375rem;
+  font-size: 0.82rem; font-weight: 600; white-space: nowrap;
+  background: #2563eb; color: #fff; transition: background-color 0.15s;
+}
+.opslink:hover { background: #1d4ed8; }
 .navlabel { display: none; }
 @media (min-width: 900px) { .navlabel { display: inline; } }
 .jira-ico {

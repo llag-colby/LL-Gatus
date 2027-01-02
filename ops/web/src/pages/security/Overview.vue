@@ -131,7 +131,7 @@ const feed = computed(() => {
     </section>
     <section class="sec">
       <div class="sec-head"><h2>Latest</h2></div>
-      <div class="fill">
+      <div class="room">
         <ol v-if="feed.length" class="feed">
           <li v-for="f in feed" :key="f.id">
             <component :is="f.threat ? 'router-link' : 'div'" :to="f.threat && panel.to('threat', f.threat.id)">
@@ -215,8 +215,8 @@ i.r1 { background: var(--r1); } i.r2 { background: var(--r2); } i.r3 { backgroun
 .canvas { background: var(--canvas); border-top: 1px solid var(--line); padding: 16px 18px 20px; }
 
 .days { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1.1fr); }
-.fill { position: relative; flex: 1; min-height: 200px; }
-.feed, .fill .empty { position: absolute; inset: 0; }
+.room { position: relative; flex: 1; min-height: 200px; }
+.feed, .room .empty { position: absolute; inset: 0; }
 /* Whole rows only: one that does not fit wraps out of sight. */
 .feed { inset: 0 0 8px; padding: 0 6px; display: flex; flex-flow: column wrap; overflow: hidden; }
 .feed li { width: 100%; }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -71,8 +72,10 @@ type Site struct {
 	Name     string        `json:"name"`
 	State    string        `json:"state"`
 	Links    []Check       `json:"links"`
+	Modems   []Check       `json:"modems,omitempty"`
 	Phones   *Check        `json:"phones,omitempty"`
 	Firewall *Check        `json:"firewall,omitempty"`
+	Switches *Check        `json:"switches,omitempty"`
 	Wifi     *Check        `json:"wifi,omitempty"`
 	Other    []Check       `json:"other,omitempty"`
 	Machines *SiteMachines `json:"machines,omitempty"`
@@ -80,7 +83,8 @@ type Site struct {
 	Month float64   `json:"month"`
 	Strip []float64 `json:"strip,omitempty"`
 
-	days []Day
+	days    []Day
+	devices []Device
 }
 
 // Group is a set of checks that is not a location: servers, apps, shares.
@@ -222,13 +226,16 @@ type Builder struct {
 	eng   *Engine
 	s1    *S1Reader
 	fixed map[string]string
+	// ignore is switches that are gone for good but still listed by UniFi.
+	ignore map[string]bool
 
 	// last is each check's state at the previous build, to notice changes.
 	last map[string]string
 }
 
 func newBuilder(cfg Config, eng *Engine, s1 *S1Reader) *Builder {
-	return &Builder{cfg: cfg, eng: eng, s1: s1, fixed: readSitesFile(cfg.SitesFile), last: map[string]string{}}
+	fixed, ignore := readSitesFile(cfg.SitesFile)
+	return &Builder{cfg: cfg, eng: eng, s1: s1, fixed: fixed, ignore: ignore, last: map[string]string{}}
 }
 
 // checkOf reads one check. now is passed in so tests can hold time still.
@@ -276,7 +283,7 @@ func (b *Builder) checkOf(ep engEndpoint, now time.Time) Check {
 		// One missed ping is not an outage. The next check, a minute later,
 		// settles it. A refusal with a reason is not a missed ping.
 		if c.Reason == "No answer" && n > 1 && ep.Results[n-2].Success && now.Sub(latest.Timestamp) < 3*time.Minute {
-			c.State, c.Reason = stateWarn, "Missed one check"
+			c.State, c.Reason = stateWarn, reasonMissedOne
 		}
 	case reason != "":
 		c.State, c.Reason = stateWarn, tidyReason(reason)
@@ -286,6 +293,9 @@ func (b *Builder) checkOf(ep engEndpoint, now time.Time) Check {
 	}
 	return c
 }
+
+// reasonMissedOne is a box turning yellow for a minute, not yet an issue.
+const reasonMissedOne = "Missed one check"
 
 // notReporting matches the collectors' own words for "I could not look", which
 // is a different thing from "I looked and it is down".
@@ -377,15 +387,17 @@ func strip(days []Day, now time.Time) []float64 {
 }
 
 func worst(states ...string) string {
-	rank := map[string]int{stateNone: 0, stateOff: 0, stateOK: 1, stateStale: 2, stateWarn: 3, stateDown: 4}
 	out := stateNone
 	for _, s := range states {
-		if rank[s] > rank[out] {
+		if stateRank[s] > stateRank[out] {
 			out = s
 		}
 	}
 	return out
 }
+
+// collected is the rows that a collector reports, and not a ping.
+var collected = map[string]bool{"Phones": true, "Firewall": true, "Wireless": true}
 
 func (b *Builder) build(now time.Time) State {
 	e := b.eng
@@ -409,7 +421,11 @@ func (b *Builder) build(now time.Time) State {
 	}
 	sites := map[string]*Site{}
 	groups := map[string]*Group{}
-	for _, ep := range e.endpoints {
+	// What a collector reports goes first, so a ping of the same thing adds to
+	// it and not the other way around.
+	ordered := slices.Clone(e.endpoints)
+	sort.SliceStable(ordered, func(i, j int) bool { return collected[ordered[i].Group] && !collected[ordered[j].Group] })
+	for _, ep := range ordered {
 		if b.cfg.Hide[strings.ToLower(ep.Name)] {
 			continue
 		}
@@ -432,30 +448,59 @@ func (b *Builder) build(now time.Time) State {
 			s = &Site{Slug: slugify(ep.Name), Name: ep.Name, Month: -1, Links: []Check{}}
 			sites[ep.Name] = s
 		}
-		label, isp, isWAN := splitWAN(ep.Group)
-		switch {
-		case isWAN:
-			c.Label, c.ISP = label, isp
+		snap, reported := e.unifi[ep.Key]
+		if _, isPhones := e.phones[ep.Key]; isPhones || reported || collected[ep.Group] {
+			// A collector's answer. Its time is how long the collector took,
+			// which says nothing about the site.
+			c.Counts, c.Spark, c.Host, c.Ms = snap.Counts, nil, "", -1
+		}
+		switch partOf(ep.Group) {
+		case partModem:
+			s.Modems = append(s.Modems, c)
+		case partLink:
+			c.Label, c.ISP, _ = splitWAN(ep.Group)
 			s.Links = append(s.Links, c)
-		case ep.Group == "Phones":
-			c.Counts = phoneCounts(e.phones[ep.Key].Phones)
-			c.Spark, c.Host = nil, ""
-			s.Phones = &c
-		case ep.Group == "Firewall":
-			c.Counts, c.Spark, c.Host = e.unifi[ep.Key].Counts, nil, ""
-			s.Firewall = &c
-		case ep.Group == "Wireless":
-			c.Counts, c.Spark, c.Host = e.unifi[ep.Key].Counts, nil, ""
-			s.Wifi = &c
+		case partPhones:
+			if c.Counts == nil {
+				c.Counts = phoneCounts(e.phones[ep.Key].Phones)
+			}
+			s.Phones = join(s.Phones, c)
+		case partFirewall:
+			s.Firewall = join(s.Firewall, c)
+		case partWifi:
+			s.Wifi = join(s.Wifi, c)
+		case partSwitch:
+			s.devices = append(s.devices, Device{Name: ep.Group, Online: c.State != stateDown, Pinged: true, check: &c})
 		default:
 			s.Other = append(s.Other, c)
 		}
 	}
 	for _, s := range sites {
 		sort.Slice(s.Links, func(i, j int) bool { return s.Links[i].Label < s.Links[j].Label })
+		sort.Slice(s.Modems, func(i, j int) bool { return s.Modems[i].Label < s.Modems[j].Label })
+		for _, source := range []*Check{s.Firewall, s.Wifi} {
+			// Both rows of a site list the same switches, so one is enough.
+			if source == nil {
+				continue
+			}
+			if found := rosterSwitches(e.unifi[source.Key].Detail, b.ignore); len(found) > 0 {
+				s.devices = append(s.devices, found...)
+				s.Switches = source
+				break
+			}
+		}
+		s.Switches = switches(s.Slug, s.devices, s.Switches)
+		if s.Firewall != nil {
+			trustGateway(s, e.unifi[s.Firewall.Key].Detail, now)
+		}
 		s.State = siteState(*s)
 		local := now.In(b.cfg.Timezone)
-		s.days = bestDays(s.Links)
+		proof := s.Links
+		if s.Firewall != nil && slices.ContainsFunc(s.Links, func(l Check) bool { return l.Reason == reasonNoPing }) {
+			// Its pings say nothing, but a gateway that reported was online.
+			proof = append(slices.Clone(proof), *s.Firewall)
+		}
+		s.days = bestDays(proof)
 		s.Month, s.Strip = uptimeOf(s.days, 30, local), strip(s.days, local)
 		st.Sites = append(st.Sites, *s)
 	}
@@ -500,6 +545,9 @@ func (b *Builder) noticeChanges(st State) {
 	}
 	for _, s := range st.Sites {
 		for _, c := range s.Links {
+			see(c)
+		}
+		for _, c := range s.Modems {
 			see(c)
 		}
 	}
@@ -604,18 +652,13 @@ func siteState(s Site) string {
 	if watched > 0 && up == 0 {
 		return stateDown
 	}
-	for _, c := range []*Check{s.Phones, s.Firewall, s.Wifi} {
-		if c == nil {
-			continue
-		}
+	for _, c := range s.parts() {
+		// Only having no internet takes a whole site down.
 		if c.State == stateDown {
 			states = append(states, stateWarn)
 		} else {
 			states = append(states, c.State)
 		}
-	}
-	for _, c := range s.Other {
-		states = append(states, c.State)
 	}
 	return worst(states...)
 }

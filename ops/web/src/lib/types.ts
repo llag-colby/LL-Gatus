@@ -34,8 +34,10 @@ export interface Site {
   name: string
   state: CheckState
   links: Check[]
+  modems?: Check[]
   phones?: Check
   firewall?: Check
+  switches?: Check
   wifi?: Check
   other?: Check[]
   machines?: SiteMachines
@@ -350,6 +352,7 @@ export interface SitePage {
   gateway?: string
   uplinks: { name: string; up: boolean; plugged: boolean; ip?: string; speed?: string }[]
   aps: { name: string; model: string; online: boolean; ignored?: boolean }[]
+  switches: { name: string; model?: string; online: boolean; pinged?: boolean }[]
   machines: Machine[]
   threats: Threat[]
   issues: Issue[]

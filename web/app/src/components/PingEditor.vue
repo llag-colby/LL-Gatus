@@ -60,7 +60,7 @@
           :class="INPUT" />
         <input v-model="addForm.group" list="ping-rows" placeholder="Row, e.g. WAN 2 (Comcast)"
           :class="INPUT" />
-        <input v-model="addForm.host" placeholder="IP or hostname" :class="INPUT" class="font-mono"
+        <input ref="hostInput" v-model="addForm.host" placeholder="IP or hostname" :class="INPUT" class="font-mono"
           spellcheck="false" autocomplete="off" />
         <button type="submit" :class="BTN_PRIMARY" :disabled="adding || !addReady">
           <Plus class="h-3.5 w-3.5" />Add
@@ -192,6 +192,7 @@
 
 <script setup>
 import { ref, reactive, computed, watch, onUnmounted } from 'vue'
+import { useRoute } from 'vue-router'
 import { KeyRound, Plus, Search, RotateCcw, Trash2, Undo2 } from 'lucide-vue-next'
 import {
   endpointTargets, removedTargets, targetEditingEnabled, targetsLoaded, refreshEndpointTargets,
@@ -210,7 +211,7 @@ const BTN = 'inline-flex items-center gap-1 text-xs font-semibold px-2 py-1.5 ro
 const BTN_PRIMARY = 'inline-flex items-center justify-center gap-1 text-xs font-semibold px-3 py-1.5 rounded-lg bg-gray-900 text-white hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed dark:bg-gray-100 dark:text-gray-900 dark:hover:bg-white'
 const BTN_DANGER_ARMED = 'inline-flex items-center gap-1 text-xs font-semibold px-2 py-1.5 rounded-lg border border-red-500 bg-red-600 text-white hover:bg-red-700 dark:border-red-500 dark:bg-red-600'
 // Row names already used on the wall, so new rows read the same as old ones.
-const COMMON_ROWS = ['WAN 1', 'WAN 2', 'Firewall', 'Core Switch', 'Controller']
+const COMMON_ROWS = ['WAN 1', 'WAN 2', 'Modem 1', 'Modem 2', 'Gateway', 'Core Switch', 'Controller']
 
 const view = ref('icmp')
 const filter = ref('')
@@ -361,7 +362,14 @@ const restore = async (r) => {
 }
 
 // --- adding -----------------------------------------------------------------
-const addForm = reactive({ name: '', group: '', host: '' })
+// The new dashboard links here from an empty box with the site and the row
+// filled in (/pings?card=Cullman&row=Gateway), so only the address is left.
+const route = useRoute()
+const asked = (key) => String(route.query[key] || '').slice(0, 80)
+const addForm = reactive({ name: asked('card'), group: asked('row'), host: '' })
+const hostInput = ref(null)
+// The form only exists once there is a token, which may be pasted after arriving.
+watch(hostInput, (el) => { if (el && addForm.name && addForm.group) el.focus() }, { flush: 'post' })
 const rowForm = reactive({ group: '', host: '' })
 const rowFormFor = ref('')
 const adding = ref(false)

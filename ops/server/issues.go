@@ -69,7 +69,7 @@ func (b *Builder) issues(st State, now time.Time) []Issue {
 				Detail: detail, Site: s.Slug, Since: l.Since, SinceMin: l.SinceMin, To: to})
 		}
 		part := func(c *Check, area, what, downTitle, warnTitle string) {
-			if c == nil || note(*c, s.Name+" "+what) {
+			if c == nil || c.Reason == reasonMissedOne || c.Reason == reasonUnseen || note(*c, s.Name+" "+what) {
 				return
 			}
 			switch c.State {
@@ -81,8 +81,21 @@ func (b *Builder) issues(st State, now time.Time) []Issue {
 					Detail: c.Reason, Site: s.Slug, Since: c.Since, SinceMin: c.SinceMin, To: to})
 			}
 		}
+		for _, l := range s.Links {
+			if l.Reason == reasonNoPing {
+				add(Issue{ID: "ping:" + l.Key, Severity: "warn", Area: "network", Title: s.Name + " does not answer pings",
+					Detail: carrier(l) + " works. Let its firewall answer pings", Site: s.Slug, Since: l.Since, SinceMin: l.SinceMin, To: to})
+			}
+		}
+		for _, m := range s.Modems {
+			part(&m, "network", m.Label, m.Label+" is down", m.Label+" needs a look")
+		}
 		part(s.Phones, "phones", "phones", "phones are down", "has phones offline")
 		part(s.Firewall, "network", "firewall", "firewall is down", "firewall needs a look")
+		part(s.Switches, "network", "switches", "switches are down", "has a switch to look at")
+		for _, c := range s.Other {
+			part(&c, "network", c.Label, c.Label+" is down", c.Label+" needs a look")
+		}
 		part(s.Wifi, "wifi", "Wi-Fi", "Wi-Fi is down", "has Wi-Fi trouble")
 	}
 

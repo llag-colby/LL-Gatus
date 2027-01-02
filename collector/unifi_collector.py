@@ -97,6 +97,10 @@ NOT_GATEWAY = {"UCKP", "UCKG2", "UCK", "UNVR", "UNVRPRO", "UOSSERVER"}
 NON_WIRELESS_PREFIXES = ("US", "UCK", "UNVR", "UDM", "UDR", "UXG", "UCG",
                          "UOSSERVER", "UVC", "UA-", "UP ", "UP-")
 
+# Switch shortnames start with US (US24P250, USL16P, USPM24P). So do a few
+# things that are not switches: old gateways, power strips and backup power.
+NOT_SWITCH_PREFIXES = ("USG", "USPPDU", "USPRPS")
+
 # tx-retry above this on a site's wireless counts as degraded.
 TX_RETRY_DEGRADED_PCT = float(os.environ.get("UNIFI_TX_RETRY_DEGRADED_PCT", "20"))
 
@@ -427,6 +431,33 @@ def is_wireless(device):
     return not shortname.startswith(NON_WIRELESS_PREFIXES)
 
 
+def is_switch(device):
+    if str(device.get("productLine") or "network").lower() != "network":
+        return False
+    shortname = str(device.get("shortname") or device.get("model") or "").upper()
+    return shortname.startswith("US") and not shortname.startswith(NOT_SWITCH_PREFIXES)
+
+
+def device_roster(devices, is_ignored=lambda d: False):
+    """Everything adopted to a console, radios first, then by name."""
+    return sorted(
+        ({
+            "name": d.get("name") or d.get("model") or d.get("mac") or "?",
+            "model": d.get("shortname") or d.get("model") or "",
+            "ip": d.get("ip") or "",
+            "state": str(d.get("status") or "").upper(),
+            "version": d.get("version") or "",
+            "firmware": d.get("firmwareStatus") or "",
+            "since": d.get("startupTime") or "",
+            "mac": d.get("mac") or "",
+            "wireless": is_wireless(d),
+            "switch": is_switch(d),
+            "ignored": is_wireless(d) and is_ignored(d),
+        } for d in devices),
+        key=lambda d: (not d["wireless"], d["name"].lower()),
+    )
+
+
 # --------------------------------------------------------------------------- #
 def collect_firewall(site, estate, expected_wans=0):
     """Gateway + WAN uplinks. Returns (status, counts, detail, reason).
@@ -494,6 +525,9 @@ def collect_firewall(site, estate, expected_wans=0):
             "state": "ONLINE" if online else str(state.get("state") or "").upper(),
         },
         "wans": wans,
+        # A site with a gateway and no access points has no Wireless row, and
+        # its switches would otherwise be reported nowhere.
+        "devices": device_roster(estate.devices_for_host(host)),
     }
 
     if not online:
@@ -577,21 +611,7 @@ def collect_wireless(site, estate, rules=None):
     # filters switches, CloudKeys, recorders, PDUs and cameras out of the AP
     # list above, but they are already in hand and a switch going dark matters,
     # so the full roster ships alongside it. Radios sort first, then by name.
-    devices = sorted(
-        ({
-            "name": d.get("name") or d.get("model") or d.get("mac") or "?",
-            "model": d.get("shortname") or d.get("model") or "",
-            "ip": d.get("ip") or "",
-            "state": str(d.get("status") or "").upper(),
-            "version": d.get("version") or "",
-            "firmware": d.get("firmwareStatus") or "",
-            "since": d.get("startupTime") or "",
-            "mac": d.get("mac") or "",
-            "wireless": is_wireless(d),
-            "ignored": is_wireless(d) and is_ignored(d),
-        } for d in estate.devices_for_host(host)),
-        key=lambda d: (not d["wireless"], d["name"].lower()),
-    )
+    devices = device_roster(estate.devices_for_host(host), is_ignored)
     devices_offline = sum(1 for d in devices if d["state"] != "ONLINE")
 
     counts = {

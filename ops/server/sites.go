@@ -131,25 +131,29 @@ func assignSites(machines []Machine, known []siteAddress, fixed map[string]strin
 	}
 }
 
-// readSitesFile loads {"machines": {"LLMS": "Muscle Shoals"}}. A missing file
-// is normal; a broken one is logged and ignored.
-func readSitesFile(path string) map[string]string {
-	fixed := map[string]string{}
+// readSitesFile loads {"machines": {"LLMS": "Muscle Shoals"}, "ignore": ["Old
+// switch"]}. A missing file is normal; a broken one is logged and ignored.
+func readSitesFile(path string) (fixed map[string]string, ignore map[string]bool) {
+	fixed, ignore = map[string]string{}, map[string]bool{}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return fixed
+		return fixed, ignore
 	}
 	var file struct {
 		Machines map[string]string `json:"machines"`
+		Ignore   []string          `json:"ignore"`
 	}
 	if err := json.Unmarshal(raw, &file); err != nil {
 		log.Printf("sites: %s is not valid JSON and was ignored: %v", path, err)
-		return fixed
+		return fixed, ignore
+	}
+	for _, name := range file.Ignore {
+		ignore[strings.ToLower(strings.TrimSpace(name))] = true
 	}
 	for prefix, site := range file.Machines {
 		fixed[strings.ToUpper(strings.TrimSpace(prefix))] = slugify(site)
 	}
-	return fixed
+	return fixed, ignore
 }
 
 var notSlug = regexp.MustCompile(`[^a-z0-9]+`)

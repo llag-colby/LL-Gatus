@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { RouteLocationRaw } from 'vue-router'
+import type { CheckState } from '../lib/types'
 
 defineProps<{
   label: string
@@ -10,16 +11,18 @@ defineProps<{
   to?: RouteLocationRaw
   /** Marks the stat whose filter is in use. */
   on?: boolean
+  /** Fills the whole box with this state. */
+  fill?: CheckState
 }>()
 </script>
 
 <template>
-  <component :is="to ? 'router-link' : 'div'" :to="to" class="stat" :class="{ on }">
+  <component :is="to ? 'router-link' : 'div'" :to="to" class="stat" :class="[{ on }, fill && ['fill', fill]]">
     <span class="label cut">{{ label }}</span>
-    <span class="value" :class="{ 't-err': tone === 'err' }">
+    <span class="value" :class="{ 't-err': !fill && tone === 'err' }">
       <Transition name="roll" mode="out-in"><b :key="String(value)">{{ value }}</b></Transition><i v-if="of !== undefined">of {{ of }}</i>
     </span>
-    <span class="sub cut" :class="tone && `t-${tone}`">{{ sub || '\u00a0' }}</span>
+    <span class="sub cut" :class="!fill && tone && `t-${tone}`">{{ sub || '\u00a0' }}</span>
     <slot />
   </component>
 </template>
@@ -35,6 +38,13 @@ a.stat:focus-visible { outline-offset: -3px; border-radius: 12px; }
 .value i { font-style: normal; font-size: 12px; line-height: 1; color: var(--ink-3); }
 .sub { font-size: 12px; line-height: 16px; }
 .sub:not([class*="t-"]) { color: var(--ink-3); }
+/* The color comes from .fill, which is global and would lose to .stat above. */
+.stat.fill { background: var(--rest); color: var(--ink-2); }
+.stat.fill.ok { background: var(--go); color: var(--fill-ink); }
+.stat.fill.warn, .stat.fill.stale { background: var(--slow); color: var(--slow-ink); }
+.stat.fill.down { background: var(--stop); color: var(--fill-ink); }
+a.stat.fill:hover { filter: brightness(1.07); }
+.stat.fill > *, .stat.fill i { color: inherit; }
 .roll-enter-active { transition: transform 0.14s ease-out, opacity 0.14s; }
 .roll-leave-active { transition: transform 0.1s ease-in, opacity 0.1s; }
 .roll-enter-from { transform: translateY(5px); opacity: 0; }

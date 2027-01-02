@@ -58,6 +58,7 @@ type SitePage struct {
 	Gateway  string        `json:"gateway,omitempty"`
 	Uplinks  []Uplink      `json:"uplinks"`
 	APs      []AccessPoint `json:"aps"`
+	Switches []Device      `json:"switches"`
 	Machines []Machine     `json:"machines"`
 	Threats  []Threat      `json:"threats"`
 	Issues   []Issue       `json:"issues"`
@@ -65,7 +66,7 @@ type SitePage struct {
 
 func (b *Builder) sitePage(ctx context.Context, slug string, st State) (SitePage, bool) {
 	out := SitePage{Now: time.Now().UnixMilli(), Latency: []Series{}, Outages: []Outage{}, Phones: []Phone{},
-		Uplinks: []Uplink{}, APs: []AccessPoint{}, Machines: []Machine{}, Threats: []Threat{}, Issues: []Issue{}}
+		Uplinks: []Uplink{}, APs: []AccessPoint{}, Switches: []Device{}, Machines: []Machine{}, Threats: []Threat{}, Issues: []Issue{}}
 	found := false
 	for _, s := range st.Sites {
 		if s.Slug == slug {
@@ -154,6 +155,7 @@ func (b *Builder) sitePage(ctx context.Context, slug string, st State) (SitePage
 			sort.SliceStable(out.APs, func(i, j int) bool { return !out.APs[i].Online && out.APs[j].Online })
 		}
 	}
+	out.Switches = append(out.Switches, out.Site.devices...)
 	f := b.s1.assigned(b.addresses(), b.fixed)
 	for _, m := range f.list {
 		if m.Site == slug {
